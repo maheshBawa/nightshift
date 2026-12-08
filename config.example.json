@@ -1,0 +1,21 @@
+{
+  "accounts": ["work1", "work2"],
+  "claude": "/Users/mahesh/.npm-global/bin/claude",
+  "repos": {
+    "revocare-solutions/hrm": {"path": "/Users/mahesh/Desktop/repositories/revocare/hrm"},
+    "revocare-solutions/book-my-court": {"path": "/Users/mahesh/Desktop/repositories/revocare/book-my-court"},
+    "HushChat/hush-chat": {"path": "/Users/mahesh/Desktop/repositories/revocare/hush-chat"},
+    "Traders-Room/platform": {"path": "/Users/mahesh/Desktop/repositories/revocare/platform"}
+  },
+  "label": "nightshift",
+  "workdays": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+  "work_start": "09:00",
+  "stop_at": "08:30",
+  "night_start": "19:00",
+  "max_pct": 95,
+  "day_use_pct": 15,
+  "model": "opus",
+  "permission_mode": "auto",
+  "max_minutes_per_run": 180,
+  "max_fails": 3
+}
