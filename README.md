@@ -3,7 +3,7 @@
 Works through your GitHub issues overnight with Claude Code, across your Claude accounts, and stops in time to leave you a fresh 5-hour window in the morning.
 
 ```
-Day      rough notes -> /nightshift-plan -> GitHub issues
+Day      add tasks on the page, or turn rough notes into issues with /nightshift-plan
 18:30    unclear issues get a question as a comment; you answer there
 Night    build -> self-review -> draft PR -> fix CI
 08:30    one notification: how many done, blocked or failed
@@ -37,16 +37,20 @@ Morning  review the PRs; reply on blocked issues and they run again tonight
    - `setup` (optional, per repo) is a shell command run once in each new clone, e.g. `"setup": "cp /path/to/hrm/.env . && yarn install"`.
    - `model` and `effort` are the defaults for every task.
 3. **Check.** Run `python3 nightshift.py probe`. It should show usage for every account. A token doesn't say whose it is, so to be sure, compare with what `/usage` shows when you're logged in to that account.
-4. **Schedule.** Run `python3 nightshift.py install`, then `launchctl kickstart gui/$(id -u)/com.revocare.nightshift` once.
+4. **Schedule.** Run `python3 nightshift.py ui` and click "Turn on the schedule" (or run `python3 nightshift.py install`). From then on the page is always at http://localhost:4774.
    - If macOS asks whether python3 may access the Desktop folder, allow it.
    - If `~/.nightshift/tick.log` says "Operation not permitted", give python3 Full Disk Access.
 5. **Leave the Mac plugged in** with the lid open. The runner keeps it awake while it works.
 
 ## Tasks
 
-`/nightshift-plan <rough notes>` in Claude Code is the easiest way: it finds the code, asks what's unclear, shows you drafts, and creates the issues once you agree.
+There are three ways to add one. Each ends up as a GitHub issue in a configured repo, with the `nightshift` label and assigned to you.
 
-By hand: any open issue in a configured repo that has the `nightshift` label and is assigned to you. Say what should change and how to tell when it's done. These optional lines in the issue change how it runs:
+- **The page:** `python3 nightshift.py ui`, or http://localhost:4774 once the schedule is on. Add a task, queue an issue that already exists, answer questions, see progress and usage, or pause. It only works on this Mac.
+- **`/nightshift-plan <rough notes>` in Claude Code:** best for rough or bigger ideas. It finds the code, asks what's unclear, shows you drafts, and creates the issues once you agree.
+- **GitHub itself,** also from your phone: add the label to an issue and assign it to yourself.
+
+Say what should change and how to tell when it's done. These optional lines in the issue change how it runs:
 
 ```
 base: feature/x     start from and open the PR into this branch, not the default one
@@ -60,6 +64,7 @@ To drop a task, close the issue or remove the label.
 
 ```bash
 alias nightshift="python3 ~/Desktop/repositories/revocare/nightshift/nightshift.py"
+nightshift ui              # open the page
 nightshift status          # accounts, tasks, PRs, notes
 nightshift resume 123      # continue issue 123's session here; the runner leaves it alone after
 nightshift release 123     # give it back to the runner, e.g. to act on comments you left on its PR
@@ -70,6 +75,8 @@ Logs are in `~/.nightshift/logs/`.
 
 ## Safety
 
-Runs use `--permission-mode auto` with your own `gh` login, so Claude can push branches and open PRs in any repo you can. Turn on branch protection for `main` in each repo. Nothing merges by itself. Only comments from people with access to the repo restart a task.
+Runs use `--permission-mode auto` with your own `gh` login, so Claude can push branches and open PRs in any repo you can. Turn on branch protection for `main` in each repo. Nothing merges by itself. Only comments from people with access to the repo restart a task. The page only listens on this Mac, and other websites can't use it.
+
+To turn the schedule off: `launchctl bootout gui/$(id -u)/com.revocare.nightshift` and the same with `com.revocare.nightshift-ui`, then delete both files from `~/Library/LaunchAgents/`.
 
 Tests: `python3 test_nightshift.py`.

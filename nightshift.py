@@ -2,12 +2,13 @@
 """Night Shift: works through your `nightshift` GitHub issues overnight with Claude Code,
 spread over your Claude accounts, without eating into your working-hours usage.
 
+  nightshift.py ui                open the page: add tasks, answer questions, see progress
   nightshift.py status            tasks, and each account's 5h/weekly usage
   nightshift.py resume <issue>    open a task's Claude session here (the runner leaves it alone after)
   nightshift.py release <issue>   hand a held, blocked or failed task back to the runner
   nightshift.py probe [account]   refresh and show each account's usage
   nightshift.py pause | unpause   stop or allow starting new runs
-  nightshift.py install           run `tick` every 5 minutes with launchd
+  nightshift.py install           run `tick` every 5 minutes and keep the page up, with launchd
   nightshift.py tick              one scheduling pass (launchd runs this)
 """
 import datetime as dt
@@ -28,6 +29,7 @@ HOME = Path(os.environ.get("NIGHTSHIFT_HOME", Path.home() / ".nightshift"))
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 FIVE_HOURS = dt.timedelta(hours=5)
 STALE_SECONDS = 600
+AGENT = "com.revocare.nightshift"  # launchd label
 
 MARK = "<!-- nightshift -->"  # tells the runner's own issue comments from yours: both come from your login
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # only their replies restart a task
@@ -112,6 +114,15 @@ def night(cfg, now):
     return not (is_workday(cfg, now) and hm(cfg["stop_at"]) <= now.time() < hm(cfg["night_start"]))
 
 
+def next_change(cfg, now):
+    """When the runner next starts or stops, or None if it never does (no workdays)."""
+    for i in range(8):
+        for key in ("stop_at", "night_start"):
+            at = dt.datetime.combine(now.date() + dt.timedelta(days=i), hm(cfg[key]))
+            if at > now and night(cfg, at) != night(cfg, now):
+                return at
+
+
 def next_work_start(cfg, now):
     for i in range(8):
         day = now.date() + dt.timedelta(days=i)
@@ -144,6 +155,12 @@ def window_open(r, now):
     return bool(r) and r["five_reset"] > now.timestamp()
 
 
+def week_cap(cfg, r, now):
+    """How far the runner may push the weekly %: it leaves day_use_pct for each workday before the reset."""
+    keep = cfg["day_use_pct"] * workdays_between(cfg, now, dt.datetime.fromtimestamp(r["week_reset"]))
+    return min(cfg["max_pct"], 100 - keep)
+
+
 def blocker(cfg, r, now):
     """Why an account can't take work now, or None. r is its latest usage reading (or None)."""
     work = next_work_start(cfg, now)
@@ -154,11 +171,8 @@ def blocker(cfg, r, now):
             return "5h window used up"
     elif now + FIVE_HOURS > work:  # the next message would open a window that's still running at work start
         return "a new 5h window would run into work hours"
-    if r and r["week_reset"] > now.timestamp():
-        # Leave day_use_pct of the weekly limit for each workday before it resets.
-        keep = cfg["day_use_pct"] * workdays_between(cfg, now, dt.datetime.fromtimestamp(r["week_reset"]))
-        if r["week_pct"] >= min(cfg["max_pct"], 100 - keep):
-            return "weekly budget reached"
+    if r and r["week_reset"] > now.timestamp() and r["week_pct"] >= week_cap(cfg, r, now):
+        return "weekly budget reached"
     return None
 
 
@@ -268,9 +282,9 @@ def setting(body, key):
     return m and m.group(1)
 
 
-def sync(cfg, c):
-    seen = set()
-    for repo in cfg["repos"]:  # not `gh search`: its index lags, and it doesn't follow renamed repos
+def sync(cfg, c, repos=None):
+    seen, repos = set(), repos or cfg["repos"]
+    for repo in repos:  # not `gh search`: its index lags, and it doesn't follow renamed repos
         for i in json.loads(sh(["gh", "issue", "list", "-R", repo, "--label", cfg["label"], "--assignee", "@me",
                                 "--state", "open", "--json", "number,title,body,url,createdAt", "--limit", "100"])):
             tid = f"{repo}#{i['number']}"
@@ -286,7 +300,7 @@ def sync(cfg, c):
                       (tid, repo, i["number"], i["title"], i["body"], i["url"], i["createdAt"],
                        *(setting(i["body"], k) for k in ("base", "model", "effort"))))
     for t in c.execute("select * from tasks where status not in ('running', 'closed')").fetchall():
-        if t["id"] not in seen:  # closed, unlabelled or unassigned
+        if t["id"] not in seen and (t["repo"] in repos or t["repo"] not in cfg["repos"]):  # closed, unlabelled or unassigned
             update(c, t["id"], status="closed")
             drop_clone(c, t)
 
@@ -583,36 +597,51 @@ def probe_cmd(cfg, accounts):
         print(f"  {a:10} {usage}")
 
 
-def install(cfg):
-    plist = Path.home() / "Library/LaunchAgents/com.revocare.nightshift.plist"
+def pause(on):
+    HOME.mkdir(exist_ok=True)
+    (HOME / "paused").touch() if on else (HOME / "paused").unlink(missing_ok=True)
+
+
+def installed():
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{AGENT}"], capture_output=True).returncode == 0
+
+
+def install():
+    launch_agent(AGENT, "tick", "<key>StartInterval</key><integer>300</integer>")
+    launch_agent(AGENT + "-ui", "serve", "<key>KeepAlive</key><true/>")
+    print(f"Installed: tick runs every 5 minutes and the page stays up. Log: {HOME / 'tick.log'}")
+
+
+def launch_agent(label, command, when):
+    plist = Path.home() / f"Library/LaunchAgents/{label}.plist"
     path = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if "cmux.app" not in p)
     plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.revocare.nightshift</string>
+  <key>Label</key><string>{label}</string>
   <key>ProgramArguments</key><array>
-    <string>{sys.executable}</string><string>{os.path.abspath(__file__)}</string><string>tick</string>
+    <string>{sys.executable}</string><string>{os.path.abspath(__file__)}</string><string>{command}</string>
   </array>
-  <key>StartInterval</key><integer>300</integer>
+  {when}
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string></dict>
   <key>StandardOutPath</key><string>{HOME / "tick.log"}</string>
   <key>StandardErrorPath</key><string>{HOME / "tick.log"}</string>
 </dict></plist>
 """)
     target = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{target}/com.revocare.nightshift"], capture_output=True)
+    subprocess.run(["launchctl", "bootout", f"{target}/{label}"], capture_output=True)
     sh(["launchctl", "bootstrap", target, str(plist)])
-    print(f"Installed {plist}; tick runs every 5 minutes, log in {HOME / 'tick.log'}.")
 
 
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("status", [])
     if cmd in ("pause", "unpause"):
-        HOME.mkdir(exist_ok=True)
-        flag = HOME / "paused"
-        flag.touch() if cmd == "pause" else flag.unlink(missing_ok=True)
+        pause(cmd == "pause")
         return print(f"{cmd}d")
     cfg = load_config()
+    if cmd in ("ui", "serve"):
+        import ui
+        return ui.serve(open_page=cmd == "ui")
     commands = {
         "tick": lambda: tick(cfg),
         "work": lambda: work(cfg, *args),
@@ -620,7 +649,7 @@ def main(argv):
         "resume": lambda: resume(cfg, *args),
         "release": lambda: release(cfg, *args),
         "probe": lambda: probe_cmd(cfg, args),
-        "install": lambda: install(cfg),
+        "install": install,
     }
     if cmd not in commands:
         sys.exit(__doc__)

@@ -1,7 +1,7 @@
 """Checks the rules that protect working-hours usage. Run: python3 test_nightshift.py"""
 import datetime as dt
 
-from nightshift import MARK, answered, blocker, day_use, next_work_start, night, setting
+from nightshift import MARK, answered, blocker, day_use, next_change, next_work_start, night, setting
 
 CFG = {"workdays": ["Mon", "Tue", "Wed", "Thu", "Fri"], "night_start": "19:00", "stop_at": "08:30",
        "work_start": "09:00", "max_pct": 95, "day_use_pct": 15}
@@ -23,6 +23,9 @@ assert night(CFG, at("2026-12-08 08:29"))
 assert not night(CFG, at("2026-12-08 08:30"))
 assert night(CFG, at("2026-12-12 12:00"))
 assert next_work_start(CFG, at("2026-12-11 20:00")) == at("2026-12-14 09:00")
+
+assert next_change(CFG, at("2026-12-08 12:00")) == at("2026-12-08 19:00")  # starts tonight
+assert next_change(CFG, at("2026-12-11 20:00")) == at("2026-12-14 08:30")  # Friday night: runs until Monday
 
 # A 5h window the runner opens must reset before work starts.
 assert blocker(CFG, None, at("2026-12-08 03:59")) is None
