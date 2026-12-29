@@ -314,6 +314,22 @@ def ask(cfg, c, acct, prompt, *flags, token=None):
     return result
 
 
+def models(cfg):
+    """The models in Claude Code's /model menu that can do a night's work. Asking for the list uses none of the limit."""
+    (HOME / "probe").mkdir(exist_ok=True)
+    out = subprocess.run(
+        [cfg["claude"], "-p", "--setting-sources", "project", "--no-session-persistence",
+         "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+        input=json.dumps({"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}}) + "\n",
+        cwd=HOME / "probe", env=claude_env((cfg["accounts"] or ["login"])[0]), capture_output=True, text=True, timeout=60).stdout
+    # ponytail: the Agent SDK's own handshake, not a documented CLI feature. If it changes, the page falls back to short names.
+    found = next((e["response"].get("response", {}).get("models", []) for e in map(parse, out.splitlines())
+                  if e.get("type") == "control_response"), [])
+    return [{"id": m.get("resolvedModel") or m["value"], "alias": m["value"], "name": m["displayName"],
+             "older": bool(m.get("overflow")), "efforts": m.get("supportedEffortLevels") or []}
+            for m in found if m["value"] != "default" and (m.get("supportsAutoMode") or cfg["permission_mode"] != "auto")]
+
+
 def probe(cfg, c, acct):
     """A fresh usage reading, or None. Opens a 5h window if none is open."""
     since = int(time.time())

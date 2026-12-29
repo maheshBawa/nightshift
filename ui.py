@@ -213,6 +213,19 @@ def repos(cfg, body):
     return {"message": "Repos saved."}
 
 
+known_models = (0, [])  # when they were fetched, and the list
+
+
+def models(cfg):
+    global known_models
+    if time.time() - known_models[0] > 3600:
+        found = n.models(cfg)
+        if not found:
+            raise Problem("Claude Code didn't list its models.")
+        known_models = (time.time(), found)
+    return {"models": known_models[1]}
+
+
 ACTIONS = {f.__name__: f for f in (add, queue, reply, again, remove, sync, pause, install, account, forget, find, repos)}
 
 
@@ -237,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, (Path(__file__).parent / "ui.html").read_bytes(), "text/html")
         if self.path == "/api/state":
             return self.attempt(lambda: state(n.load_config()))
+        if self.path == "/api/models":
+            return self.attempt(lambda: models(n.load_config()))
         self.respond(404, {"error": "Not found."})
 
     def do_POST(self):

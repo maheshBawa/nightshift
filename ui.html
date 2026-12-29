@@ -286,7 +286,7 @@ function card(t) {
     b.onclick = () => act(b, $("#status"), path, { id: t.id, ...extra }).then(ok => { if (!ok) { msg.textContent = $("#status").textContent; msg.className = "msg bad"; $("#status").textContent = ""; } });
     return b;
   };
-  const settings = [t.base && `from ${t.base}`, t.model, t.effort && `${t.effort} effort`, t.status === "running" && `on ${t.account}`].filter(Boolean);
+  const settings = [t.base && `from ${t.base}`, t.model && (model(t.model)?.name || t.model), t.effort && `${t.effort} effort`, t.status === "running" && `on ${t.account}`].filter(Boolean);
   const meta = el("p", { className: "meta" }, `${t.repo.split("/")[1]} #${t.num}`, settings.length ? ` · ${settings.join(" · ")}` : "");
   if (pr) meta.append(" · ", el("a", { href: pr[0], target: "_blank", rel: "noreferrer", textContent: `Review PR #${pr[1]}` }));
   const card = el("article", { className: "task" }, el("h3", {}, el("a", { href: t.url, target: "_blank", rel: "noreferrer", textContent: t.title })), meta);
@@ -344,16 +344,28 @@ $("#pause").onclick = e => act(e.target, $("#status"), "pause", { on: !S.paused 
 $("#install").onclick = e => act(e.target, $("#status"), "install", {}).then(() => permissions("check"));
 // The add form's choices, redrawn only when settings change so a half-filled form stays as it is.
 let shown;
+let models = ["opus", "sonnet", "haiku"].map(m => ({ id: m, alias: m, name: m, efforts: ["low", "medium", "high", "xhigh"] }));  // until Claude Code answers
+const model = id => models.find(m => m.id === id || m.alias === id);
 function choices(s) {
-  const key = JSON.stringify([s.repos, s.model, s.effort]);
+  const key = JSON.stringify([s.repos, s.model, s.effort, models]);
   if (key === shown) return;
   shown = key;
   const f = $("#add"), repo = f.repo.value || (() => { try { return localStorage.repo; } catch {} })();
   fill(f.repo, Object.keys(s.repos).sort((a, b) => a.split("/")[1].localeCompare(b.split("/")[1])));
   if (s.repos[repo]) f.repo.value = repo;
-  fill(f.model, ["opus", "sonnet", "haiku"].filter(m => m !== s.model), `Default (${s.model})`);
-  fill(f.effort, ["low", "medium", "high", "xhigh"].filter(m => m !== s.effort), `Default (${s.effort})`);
+  const chosen = f.model.value, item = m => el("option", { value: m.id, textContent: m.name }), older = models.filter(m => m.older);
+  f.model.replaceChildren(el("option", { value: "", textContent: `Default (${model(s.model)?.name || s.model})` }),
+    ...models.filter(m => !m.older).map(item), ...(older.length ? [el("optgroup", { label: "More models" }, ...older.map(item))] : []));
+  if (model(chosen)) f.model.value = model(chosen).id;
+  efforts();
 }
+
+function efforts() {  // each model has its own levels
+  const f = $("#add"), chosen = f.effort.value, levels = model(f.model.value || S.model)?.efforts || [];
+  fill(f.effort, levels, `Default (${S.effort})`);
+  if (levels.includes(chosen)) f.effort.value = chosen;
+}
+$("#add").model.onchange = efforts;
 
 function nextName() {
   let i = 1;
@@ -447,6 +459,7 @@ const pull = () => { if (!document.hidden) call("sync", {}).then(r => { if (!typ
 call("state").then(s => {
   render(s);
   permissions("check");
+  call("models").then(r => { models = r.models; render(S); }).catch(() => {});
   pull();
   setInterval(poll, 15000);
   setInterval(pull, 120000);

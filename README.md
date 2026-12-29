@@ -66,7 +66,7 @@ Say what should change and how to tell when it's done. These optional lines in t
 
 ```
 base: feature/x     start from and open the PR into this branch, not the default one
-model: sonnet       for simple work; uses much less of the weekly limit
+model: sonnet       for simple work; uses much less of the weekly limit. Takes any name `claude --model` does
 effort: medium
 ```
 
