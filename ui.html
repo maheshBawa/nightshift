@@ -91,6 +91,11 @@ dialog ul { margin: 8px 0 0; padding: 0; list-style: none; }
 dialog li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
 dialog li label { display: flex; flex: 1; gap: 10px; align-items: baseline; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 dialog li input { flex: none; width: auto; }
+[role=switch] { flex: none; position: relative; width: 42px; height: 25px; padding: 0; border-radius: 13px; background: var(--line); }
+[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: left .15s; }
+[role=switch][aria-checked=true] { border-color: var(--good); background: var(--good); }
+[role=switch][aria-checked=true]::after { left: 19px; }
+@media (prefers-reduced-motion: reduce) { [role=switch]::after { transition: none; } }
 dialog > .meta { margin-top: 22px; }
 code { font: 12px ui-monospace, monospace; white-space: nowrap; }
 @media (max-width: 800px) {
@@ -113,6 +118,10 @@ code { font: 12px ui-monospace, monospace; white-space: nowrap; }
   <div class="notice" id="schedule" hidden>
     <span>Nothing runs at night until you turn on the schedule.</span>
     <button class="primary" id="install">Turn on the schedule</button>
+  </div>
+  <div class="notice" id="permit" hidden>
+    <span id="permit-why"></span>
+    <button class="primary" id="open-permissions">Review permissions</button>
   </div>
   <p class="msg" id="status" role="status"></p>
   <div id="usage"></div>
@@ -150,6 +159,11 @@ code { font: 12px ui-monospace, monospace; white-space: nowrap; }
 </div>
 <dialog id="settings" aria-labelledby="settings-title">
   <div class="head"><h2 id="settings-title">Settings</h2><button class="quiet" id="close-settings">Close</button></div>
+  <section id="permissions">
+    <h3>Permissions</h3>
+    <p class="meta" id="permissions-hint"></p>
+    <ul></ul>
+  </section>
   <section>
     <h3>Claude accounts</h3>
     <p class="meta">With more than one, tasks run side by side.</p>
@@ -216,6 +230,7 @@ async function act(button, message, path, body) {
   } finally { button.disabled = false; }
 }
 
+let granted = [];  // what macOS allows: [[id, "on" | "off" | "ask"]…]
 const ready = s => s.accounts.length && Object.keys(s.repos).length;
 
 function headline(s) {
@@ -316,6 +331,7 @@ function render(s) {
   $("#schedule").hidden = s.installed || !ready(s);
   $("#usage").hidden = !s.accounts.length;
   choices(s);
+  warn();
   usage(s);
   tasks(s);
 }
@@ -325,7 +341,7 @@ function fill(select, values, first) {
 }
 
 $("#pause").onclick = e => act(e.target, $("#status"), "pause", { on: !S.paused });
-$("#install").onclick = e => act(e.target, $("#status"), "install", {});
+$("#install").onclick = e => act(e.target, $("#status"), "install", {}).then(() => permissions("check"));
 // The add form's choices, redrawn only when settings change so a half-filled form stays as it is.
 let shown;
 function choices(s) {
@@ -362,7 +378,42 @@ function listRepos(found) {
   }));
 }
 
+// Permissions. Only the app can ask macOS about them; in a browser there's no `bridge`.
+const bridge = window.webkit?.messageHandlers?.permissions;
+async function permissions(...message) {
+  if (!bridge || !S) return;
+  granted = await bridge.postMessage([...message, ...Object.values(S.repos)]);
+  drawPermissions();
+  warn();
+}
+
+function drawPermissions() {
+  const about = id => id === "notifications" ? ["Notifications", `How the night went, on workdays at ${S.stop_at}`]
+    : id === "background" ? ["Run in the background", "So tasks run at night with the app closed"]
+    : [`${id.split("/").pop()} folder`, `For ${Object.entries(S.repos).filter(([, p]) => p.startsWith(id + "/")).map(([r]) => r.split("/")[1]).join(", ")}`];
+  $("#permissions-hint").textContent = bridge ? "Turn these on now, so nothing is waiting for you at night. To turn one off, macOS opens System Settings."
+    : "Open the Night Shift app to see and change these.";
+  $("#permissions ul").replaceChildren(...granted.map(([id, state]) => {
+    const [name, why] = about(id), b = el("button", { type: "button" });
+    b.setAttribute("role", "switch");
+    b.setAttribute("aria-checked", state === "on");
+    b.setAttribute("aria-label", name);
+    b.onclick = () => { b.disabled = true; permissions("allow", id).finally(() => { b.disabled = false; }); };
+    return el("li", {}, el("span", {}, name, el("br"), el("small", { className: "meta", textContent: state === "off" ? `${why}. Blocked: the switch opens System Settings.` : why })), b);
+  }));
+}
+
+// What would stop tasks from being built. Notifications are up to you, so they don't count.
+function warn() {
+  const blocked = Object.entries(S.unreadable), missing = granted.find(([id, state]) => state !== "on" && id !== "notifications")?.[0];
+  $("#permit").hidden = !ready(S) || !(blocked.length || missing);
+  $("#permit-why").textContent = missing === "background" ? "macOS is stopping Night Shift from running in the background."
+    : missing ? `Night Shift needs your OK to use your ${missing.split("/").pop()} folder before it can build tasks.`
+    : blocked.length ? `The schedule can't open ${blocked.map(([r]) => r.split("/")[1]).join(", ")} (${blocked[0][1].toLowerCase()}).` : "";
+}
+
 function openSettings() {
+  drawPermissions();
   document.querySelectorAll("dialog .msg").forEach(m => { m.textContent = ""; });
   const first = Object.values(S.repos)[0];
   $("#find").folder.value = first ? first.replace(S.home, "~").replace(/\/[^/]+$/, "") : "~/";
@@ -371,7 +422,8 @@ function openSettings() {
   nextName();
   $("#settings").showModal();
 }
-$("#open-settings").onclick = $("#start-setup").onclick = openSettings;
+$("#open-settings").onclick = $("#start-setup").onclick = $("#open-permissions").onclick = openSettings;
+addEventListener("focus", () => permissions("check"));  // back from System Settings
 $("#close-settings").onclick = () => $("#settings").close();
 
 for (const form of document.forms) form.onsubmit = async e => {
@@ -379,6 +431,7 @@ for (const form of document.forms) form.onsubmit = async e => {
   const data = Object.fromEntries(new FormData(form));
   if (form.id === "repos") data.repos = Object.fromEntries([...form.querySelectorAll("input:checked")].map(b => [b.value, b.dataset.path]));
   const r = await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data);
+  if (r && form.id === "repos") permissions("check");
   if (r?.found) listRepos(r.found);
   else if (r && form.id !== "repos") {
     form.reset();
@@ -393,6 +446,7 @@ const pull = () => { if (!document.hidden) call("sync", {}).then(r => { if (!typ
 
 call("state").then(s => {
   render(s);
+  permissions("check");
   pull();
   setInterval(poll, 15000);
   setInterval(pull, 120000);

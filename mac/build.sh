@@ -9,7 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 APP="$TMP/Night Shift.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/commands" "$TMP/AppIcon.iconset" "$(dirname "$OUT")"
 
-swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13.0" App.swift -o "$APP/Contents/MacOS/NightShift" &
+swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13.0" App.swift Permissions.swift -o "$APP/Contents/MacOS/NightShift" &
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" Icon.swift -o "$TMP/icon"
 "$TMP/icon" "$TMP/icon.png"
 for s in 16 32 128 256 512; do
@@ -23,7 +23,9 @@ cp Info.plist "$APP/Contents/"
 cp ../nightshift.py ../ui.py ../ui.html "$APP/Contents/Resources/"
 cp ../commands/nightshift-plan.md "$APP/Contents/Resources/commands/"
 # Ad-hoc signature: Apple silicon needs one. The app is built on this Mac, so Gatekeeper doesn't get involved.
-codesign --force --sign - "$APP"
+# The requirement is how macOS recognises the app you gave permissions to. By default it's this exact build, so every
+# update would ask again; going by the identifier keeps them.
+codesign --force --sign - --requirements '=designated => identifier "com.revocare.nightshift.app"' "$APP"
 rm -rf "$OUT"
 mv "$APP" "$OUT"
 echo "Built $OUT"

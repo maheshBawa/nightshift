@@ -13,7 +13,7 @@ from pathlib import Path
 
 import nightshift as n
 
-PORT = 4774
+PORT = int(os.environ.get("NIGHTSHIFT_PORT", 4774))  # the app always uses 4774; tests use another
 HOSTS = (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 OPTIONS = ("base", "model", "effort")
 
@@ -31,8 +31,9 @@ def state(cfg):
         accounts.append({"name": a, "reading": r, "cap": r and n.week_cap(cfg, r, now), "why": n.blocker(cfg, r, now)})
     tasks = c.execute("select id, num, repo, title, url, status, note, account, model, effort, base, updated "
                       "from tasks where status != 'closed' order by created").fetchall()
-    return {"now": now.timestamp(), "night": n.night(cfg, now), "change": change and change.timestamp(),
-            "paused": (n.HOME / "paused").exists(), "installed": n.installed(), "check_at": cfg["check_at"],
+    blocked = n.HOME / "unreadable.json"
+    return {"unreadable": json.loads(blocked.read_text()) if blocked.exists() else {}, "now": now.timestamp(), "night": n.night(cfg, now), "change": change and change.timestamp(),
+            "paused": (n.HOME / "paused").exists(), "installed": n.installed(), "check_at": cfg["check_at"], "stop_at": cfg["stop_at"],
             "repos": {r: v["path"] for r, v in cfg["repos"].items()}, "home": str(Path.home()), "model": cfg["model"], "effort": cfg["effort"], "max_pct": cfg["max_pct"],
             "accounts": accounts, "tasks": [dict(t) for t in tasks]}
 
@@ -137,7 +138,7 @@ def pause(cfg, body):
 
 def install(cfg, body):
     n.install()
-    return {"message": "Schedule on. If macOS asks whether Night Shift can use a folder, click Allow."}
+    return {"message": "Schedule on."}
 
 
 def account(cfg, body):

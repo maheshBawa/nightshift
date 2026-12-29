@@ -401,9 +401,10 @@ def digest(c, now):
                        "('done', 'blocked', 'failed', 'paused') group by status", (last,)).fetchall()
     if counts:
         usage = ", ".join(f"{u['account']} {u['week_pct']:.0f}%" for u in c.execute("select * from usage order by account"))
-        subprocess.run(["osascript", "-e", "on run argv", "-e",
-                        'display notification (item 1 of argv) with title "Night Shift"', "-e", "end run",
-                        ", ".join(f"{n} {status}" for status, n in counts) + f". Weekly use: {usage}"])
+        text = ", ".join(f"{n} {status}" for status, n in counts) + f". Weekly use: {usage}"
+        if not APP or subprocess.run([APP / "Contents/MacOS/NightShift", "notify", text]).returncode:
+            subprocess.run(["osascript", "-e", "on run argv", "-e",
+                            'display notification (item 1 of argv) with title "Night Shift"', "-e", "end run", text])
 
 
 def alive(pid):
@@ -414,8 +415,27 @@ def alive(pid):
         return False
 
 
+def stay_awake(how):
+    """Until the next tick. In its own session, because launchd kills what a tick leaves in its group."""
+    subprocess.Popen(["caffeinate", how, "-t", "400"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def unreadable(cfg):
+    """Repos this process can't open, with the reason: usually macOS guarding the folder they're in."""
+    bad = {}
+    for repo, r in cfg["repos"].items():
+        try:
+            os.listdir(r["path"])
+        except OSError as e:
+            bad[repo] = e.strerror
+    return bad
+
+
 def tick(cfg):
     c, now = db(), dt.datetime.now()
+    # On every tick, by day too: if macOS wants to ask about a folder, it does while you're around to answer.
+    (HOME / "unreadable.json").write_text(json.dumps(unreadable(cfg)))
     running = []
     for t in c.execute("select * from tasks where status='running'").fetchall():
         if alive(t["pid"]):
@@ -426,6 +446,8 @@ def tick(cfg):
         for t in running:  # workers stop themselves at stop_at; this is the backstop
             os.killpg(t["pid"], signal.SIGTERM)
         digest(c, now)
+        if c.execute("select 1 from tasks where status in ('queued', 'paused')").fetchone():
+            stay_awake("-s")  # a Mac that falls asleep before night_start never starts the night; -s: only on mains power
         if now.time() < hm(cfg["check_at"]):
             return
     if (HOME / "paused").exists():
@@ -441,9 +463,7 @@ def tick(cfg):
     todo = c.execute("select * from tasks where status in ('queued', 'paused') "
                      "order by status='paused' desc, created").fetchall()
     if running or todo:
-        # Keep the Mac awake until the next tick. In its own session: launchd kills what a tick leaves in its group.
-        subprocess.Popen(["caffeinate", "-i", "-t", "400"], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stay_awake("-i")
     busy = {t["account"] for t in running}
     readings = {a: reading(c, a) for a in cfg["accounts"]}
     # Use up open windows first, then the account whose weekly limit resets soonest.

@@ -32,8 +32,9 @@ It builds **Night Shift** into `~/Applications`, adds the `nightshift` command t
 In the app:
 
 1. **Add your Claude accounts** in Settings. For each one, sign in on claude.ai in your browser, run `claude setup-token`, and paste the token. It's kept in your Keychain.
-2. **Pick your repos.** Give it the folder your clones are in. If macOS asks about folder access, allow it.
-3. **Turn on the schedule.** Then leave the Mac plugged in with the lid open; Night Shift keeps it awake while it works.
+2. **Pick your repos.** Give it the folder your clones are in.
+3. **Turn on the schedule.**
+4. **Turn on the permissions** in Settings: the folders your repos are in, notifications, and running in the background. macOS asks you to confirm each one. Then leave the Mac plugged in with the lid open; Night Shift keeps it awake while tasks are waiting or running.
 
 To uninstall, run `nightshift uninstall` and move the app to the Trash.
 

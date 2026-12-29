@@ -1,5 +1,6 @@
 // Night Shift.app: a window on the local page that ui.py serves. The work itself is all in nightshift.py.
 import SwiftUI
+import UserNotifications
 import WebKit
 
 let page = URL(string: "http://localhost:4774")!
@@ -20,6 +21,7 @@ enum Main {
         // launchd runs this same binary as `NightShift tick` and `NightShift serve`.
         let command = Array(CommandLine.arguments.dropFirst())
         guard let first = command.first, !first.hasPrefix("-") else { return NightShiftApp.main() }
+        if first == "notify" { exit(Permissions.notify(command.dropFirst().joined(separator: " ")) ? 0 : 1) }
         var status: Int32 = 0
         waitpid(start(command), &status, 0)
         exit(status == 0 ? 0 : 1)
@@ -50,11 +52,14 @@ struct WebPage: NSViewRepresentable {
 
 final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     let web = WKWebView()
+    private let permissions = Permissions()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // With the schedule on, launchd already serves the page; this copy then just waits its turn.
         // It stops by itself when the app is gone.
         _ = start(["serve"])
+        UNUserNotificationCenter.current().delegate = permissions
+        web.configuration.userContentController.addScriptMessageHandler(permissions, contentWorld: .page, name: "permissions")
         web.navigationDelegate = self
         web.uiDelegate = self
         web.underPageBackgroundColor = .windowBackgroundColor
