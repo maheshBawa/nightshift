@@ -5,7 +5,7 @@ spread over your Claude accounts, without eating into your working-hours usage.
   nightshift.py status            tasks, and each account's 5h/weekly usage
   nightshift.py resume <issue>    open a task's Claude session here (the runner leaves it alone after)
   nightshift.py release <issue>   hand a held, blocked or failed task back to the runner
-  nightshift.py probe [account]   refresh usage and show which login each account's token is
+  nightshift.py probe [account]   refresh and show each account's usage
   nightshift.py pause | unpause   stop or allow starting new runs
   nightshift.py install           run `tick` every 5 minutes with launchd
   nightshift.py tick              one scheduling pass (launchd runs this)
@@ -577,15 +577,10 @@ def release(cfg, ref):
 def probe_cmd(cfg, accounts):
     c = db()
     for a in accounts or cfg["accounts"]:
-        try:
-            who = json.loads(sh([cfg["claude"], "auth", "status"], env=claude_env(a)))
-            who = who.get("email") or who.get("authMethod")
-        except (RuntimeError, ValueError) as e:
-            who = f"? ({e})"
         r = probe(cfg, c, a)
         usage = (f"5h {r['five_pct']:.0f}% resets {when(r['five_reset'])}, week {r['week_pct']:.0f}% "
                  f"resets {when(r['week_reset'])}") if r else "no reading"
-        print(f"  {a:10} {who}   {usage}")
+        print(f"  {a:10} {usage}")
 
 
 def install(cfg):

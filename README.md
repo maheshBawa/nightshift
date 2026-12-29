@@ -26,7 +26,7 @@ Morning  review the PRs; reply on blocked issues and they run again tonight
    claude setup-token                                          # prints a 1-year token
    security add-generic-password -U -s nightshift -a work1 -w  # paste it when asked
    ```
-   Switch the browser to the other account and repeat with `-a work2`. The account names are the ones in `accounts`.
+   Switch the browser to the other account and repeat with `-a work2`. The names must match `accounts` in the config. One account is fine too: list only that one.
 2. **Config and the plan command.** From this folder:
    ```bash
    mkdir -p ~/.nightshift && cp config.example.json ~/.nightshift/config.json
@@ -36,7 +36,7 @@ Morning  review the PRs; reply on blocked issues and they run again tonight
    - `repos` maps each GitHub `owner/repo` to its local clone.
    - `setup` (optional, per repo) is a shell command run once in each new clone, e.g. `"setup": "cp /path/to/hrm/.env . && yarn install"`.
    - `model` and `effort` are the defaults for every task.
-3. **Check.** Run `python3 nightshift.py probe`. It should list both accounts with the right email and their usage.
+3. **Check.** Run `python3 nightshift.py probe`. It should show usage for every account. A token doesn't say whose it is, so to be sure, compare with what `/usage` shows when you're logged in to that account.
 4. **Schedule.** Run `python3 nightshift.py install`, then `launchctl kickstart gui/$(id -u)/com.revocare.nightshift` once.
    - If macOS asks whether python3 may access the Desktop folder, allow it.
    - If `~/.nightshift/tick.log` says "Operation not permitted", give python3 Full Disk Access.
