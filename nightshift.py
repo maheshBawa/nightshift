@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -28,6 +29,9 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 FIVE_HOURS = dt.timedelta(hours=5)
 STALE_SECONDS = 600
 
+MARK = "<!-- nightshift -->"  # tells the runner's own issue comments from yours: both come from your login
+TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # only their replies restart a task
+
 TASK = """You're working unattended overnight on GitHub issue {url} ({repo}).
 
 # {title}
@@ -35,17 +39,36 @@ TASK = """You're working unattended overnight on GitHub issue {url} ({repo}).
 {body}
 
 How to work:
-- You're in a git worktree on branch `{branch}`, based on `{base}`. Stay in it.
+- You're in your own clone, on branch `{branch}`, based on `{base}`. Stay in it, and follow the repo's CLAUDE.md.
+- Read the issue's comments first: `gh issue view {url} --comments`.
 - Do what the issue asks and meet its "Done when" with the smallest change that does it. Add or update tests and run them.
-- Commit as you go. Never push to `{base}`, main or master, never merge, never force-push.
-- When it's done: push `{branch}` and open a draft PR into `{base}` with `gh pr create --draft`. Start the body with "Closes {url}", then say what changed, how you tested it, and any open questions.
-- Nobody can answer questions tonight. If you're blocked (unclear requirement, missing access, a decision only a person can make), stop and explain.
+- Commit as you go, staging only files you changed (never `git add -A`). Never push to `{base}`, main or master, never merge, never force-push.
+- Nobody can answer questions tonight. If you're blocked (unclear requirement, missing access, a decision only a person can make), stop. Don't comment on the issue yourself: your final message is posted there, so make it the questions you need answered.
 
-End your final message with exactly one line: `NIGHTSHIFT: done <PR url>` or `NIGHTSHIFT: blocked <one-line reason>`."""
+When the work is done:
+1. Review it. Start one fresh subagent and give it only the issue text and the command `git diff origin/{base}...HEAD`. Ask for real bugs, "Done when" points that were missed, and missing tests, not style. Wait for its answer, check each finding against the code, and fix the ones that hold.
+2. Push `{branch}` and open a draft PR into `{base}` with `gh pr create --draft`, following the repo's PR template if it has one. Start the body with "Closes {url}". Say what changed, how you tested it, what the review found, and any open questions.
+3. Wait for CI with `gh pr checks <PR> --watch --fail-fast` (run it again if it times out; having no checks is fine). Fix failures your change caused and push again, up to three rounds.
 
-RESUME = """This is a new run of the same task; the last one stopped ({note}). The issue may have new details: \
-run `gh issue view {url} --comments`. Check `git status` and `git log`, then carry on where you left off. \
-Same rules, and end with the NIGHTSHIFT line."""
+End your final message with exactly one line: `NIGHTSHIFT: done <PR url>` (add `CI failing: <why>` if it still is) or `NIGHTSHIFT: blocked <one-line reason>`."""
+
+RESUME = """This is a new run of the same task; the last one stopped ({note}). There may be answers or new details: \
+run `gh issue view {url} --comments`, and `gh pr view --comments` if you've opened a PR. Check `git status` and `git log`, \
+then carry on where you left off. The same rules and finishing steps apply, and end with the NIGHTSHIFT line."""
+
+CHECK = """A coding agent will work on this GitHub issue overnight. It has the repo, and nobody to ask. \
+Which questions must be answered before it starts?
+
+# {title}
+
+{body}
+
+Only ask when a wrong guess would waste the night's work: the issue could mean clearly different things, a needed fact \
+is missing, or nobody could tell when it's finished. For anything smaller, like edge cases, naming or wording, the agent \
+picks a sensible default and notes it in the PR, so don't ask. Don't ask what it can find in the code either. Most \
+issues need no questions. Ask at most three, one sentence each."""
+QUESTIONS = json.dumps({"type": "object", "required": ["questions"], "properties": {
+    "questions": {"type": "array", "items": {"type": "string"}}}})
 
 
 def log(msg):
@@ -107,6 +130,16 @@ def workdays_between(cfg, a, b):
     return n
 
 
+def day_use(cfg, rows):
+    """Average weekly % a working day takes, from (at, week_pct, week_reset) rows of one account, or None."""
+    used = days = 0
+    for a, b in zip(rows, rows[1:]):
+        n = workdays_between(cfg, dt.datetime.fromtimestamp(a[0]), dt.datetime.fromtimestamp(b[0]))
+        if n and a[2] == b[2]:  # same week, with a working day in between
+            used, days = used + b[1] - a[1], days + n
+    return used / days if days else None
+
+
 def window_open(r, now):
     return bool(r) and r["five_reset"] > now.timestamp()
 
@@ -138,10 +171,14 @@ def db():
     c.executescript("""
         create table if not exists tasks(
             id text primary key, repo text, num int, title text, body text, url text, base text, created text,
-            status text default 'queued', account text, session text, worktree text, branch text, pid int,
-            fails int default 0, cost real default 0, note text, updated text);
+            model text, effort text, checked int default 0, status text default 'queued', account text,
+            session text, clone text, branch text, pid int, fails int default 0, cost real default 0,
+            note text, updated text);
         create table if not exists usage(
             account text primary key, five_pct real, five_reset int, week_pct real, week_reset int, at int);
+        create table if not exists usage_log(  -- every change in usage, to measure what a working day takes
+            account text, five_pct real, five_reset int, week_pct real, week_reset int, at int,
+            primary key(account, week_reset, week_pct, five_reset, five_pct));
     """)
     return c
 
@@ -166,7 +203,8 @@ def save_reading(c, acct, ev):
     r = {"account": acct, "five_pct": round(five.get("utilization", 0) * 100), "five_reset": five.get("resetsAt", 0),
          "week_pct": round(week.get("utilization", 0) * 100), "week_reset": week.get("resetsAt", 0),
          "at": int(time.time())}
-    c.execute("insert or replace into usage values(:account, :five_pct, :five_reset, :week_pct, :week_reset, :at)", r)
+    for into in ("replace into usage", "ignore into usage_log"):
+        c.execute(f"insert or {into} values(:account, :five_pct, :five_reset, :week_pct, :week_reset, :at)", r)
     return r
 
 
@@ -189,49 +227,121 @@ def claude_env(acct):
     return env
 
 
-def probe(cfg, c, acct):
-    """One tiny Haiku message, to read the account's usage. Opens a 5h window if none is open."""
+def ask(cfg, c, acct, prompt, *flags):
+    """One small Claude call with no tools. Returns its result event ({} if it failed) and saves the usage it reports."""
     (HOME / "probe").mkdir(exist_ok=True)
     try:
         out = subprocess.run(
-            [cfg["claude"], "-p", "Reply with just: ok", "--model", "haiku", "--no-session-persistence",
-             "--output-format", "stream-json", "--verbose"],
+            [cfg["claude"], "-p", prompt, "--tools", "", "--setting-sources", "project", "--no-session-persistence",
+             "--output-format", "stream-json", "--verbose", *flags],
             cwd=HOME / "probe", env=claude_env(acct), stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=180).stdout
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        log(f"{acct}: probe failed: {e}")
-        return None
+        log(f"{acct}: Claude call failed: {e}")
+        return {}
+    result = {}
     for line in out.splitlines():
         ev = parse(line)
         if ev.get("type") == "rate_limit_event":
-            return save_reading(c, acct, ev)
-    log(f"{acct}: probe got no usage reading: {out.strip()[-300:]}")
-    return None
+            save_reading(c, acct, ev)
+        elif ev.get("type") == "result":
+            result = ev
+    if not result or result.get("is_error"):
+        log(f"{acct}: Claude call failed: {result.get('result') or out.strip()[-300:]}")
+        return {}
+    return result
+
+
+def probe(cfg, c, acct):
+    """A fresh usage reading, or None. Opens a 5h window if none is open."""
+    since = int(time.time())
+    ask(cfg, c, acct, "Reply with just: ok", "--model", "haiku")
+    r = reading(c, acct)
+    return r if r and r["at"] >= since else None
 
 
 # --- scheduling --------------------------------------------------------------------------
 
+def setting(body, key):
+    """An optional `key: value` line in the issue: base, model or effort."""
+    m = re.search(rf"^{key}:[ \t]*(\w[\w./\[\]-]*)\s*$", body, re.I | re.M)
+    return m and m.group(1)
+
+
 def sync(cfg, c):
-    issues = json.loads(sh(["gh", "search", "issues", "--label", cfg["label"], "--assignee", "@me", "--state", "open",
-                            "--json", "number,title,body,url,repository,createdAt", "--limit", "100"]))
     seen = set()
-    for i in issues:
-        repo = i["repository"]["nameWithOwner"]
-        if repo not in cfg["repos"]:
-            log(f"skipping {i['url']}: add {repo} to repos in config.json")
-            continue
-        tid = f"{repo}#{i['number']}"
-        seen.add(tid)
-        base = re.search(r"^base:\s*(\S+)", i["body"] or "", re.I | re.M)
-        c.execute("""
-            insert into tasks(id, repo, num, title, body, url, base, created) values(?, ?, ?, ?, ?, ?, ?, ?)
-            on conflict(id) do update set title=excluded.title, body=excluded.body,
-                status=case when status='closed' then (case when session is null then 'queued' else 'paused' end)
-                            else status end""",
-                  (tid, repo, i["number"], i["title"], i["body"] or "", i["url"], base and base.group(1), i["createdAt"]))
-    for t in c.execute("select id from tasks where status in ('queued', 'paused', 'held')").fetchall():
+    for repo in cfg["repos"]:  # not `gh search`: its index lags, and it doesn't follow renamed repos
+        for i in json.loads(sh(["gh", "issue", "list", "-R", repo, "--label", cfg["label"], "--assignee", "@me",
+                                "--state", "open", "--json", "number,title,body,url,createdAt", "--limit", "100"])):
+            tid = f"{repo}#{i['number']}"
+            seen.add(tid)
+            c.execute("""
+                insert into tasks(id, repo, num, title, body, url, created, base, model, effort)
+                values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                on conflict(id) do update set title=excluded.title, body=excluded.body,
+                    model=excluded.model, effort=excluded.effort,
+                    base=case when clone is null then excluded.base else base end,
+                    status=case when status='closed' then (case when session is null then 'queued' else 'paused' end)
+                                else status end""",
+                      (tid, repo, i["number"], i["title"], i["body"], i["url"], i["createdAt"],
+                       *(setting(i["body"], k) for k in ("base", "model", "effort"))))
+    for t in c.execute("select * from tasks where status not in ('running', 'closed')").fetchall():
         if t["id"] not in seen:  # closed, unlabelled or unassigned
             update(c, t["id"], status="closed")
+            drop_clone(c, t)
+
+
+def comment(t, text):
+    try:
+        sh(["gh", "issue", "comment", t["url"], "--body", f"{text}\n\nReply here and I'll pick it up again.\n{MARK}"])
+    except RuntimeError as e:
+        log(f"{t['id']}: couldn't comment: {e}")
+
+
+def answered(comments, since):
+    """Did someone on the team comment after `since` (a timestamp)?"""
+    return any(MARK not in m["body"] and m["authorAssociation"] in TEAM
+               and dt.datetime.strptime(m["createdAt"] + "+0000", "%Y-%m-%dT%H:%M:%SZ%z").timestamp() > since
+               for m in comments)
+
+
+def requeue(c):
+    """A reply on a blocked or failed task's issue puts it back in the queue."""
+    for t in c.execute("select * from tasks where status in ('blocked', 'failed')").fetchall():
+        comments = json.loads(sh(["gh", "issue", "view", t["url"], "--json", "comments"]))["comments"]
+        if answered(comments, dt.datetime.fromisoformat(t["updated"]).timestamp()):
+            update(c, t["id"], status="paused" if t["session"] else "queued", fails=0, note="answered on the issue")
+
+
+def check(cfg, c, now):
+    """Ask on the issue about anything unclear, from check_at on, while there's still someone to answer."""
+    todo = c.execute("select * from tasks where status='queued' and checked=0").fetchall()
+    acct = next((a for a in cfg["accounts"] if not blocker(cfg, reading(c, a), now)), None)
+    for t in todo if acct else []:
+        out = ask(cfg, c, acct, CHECK.format(**t), "--model", "sonnet", "--json-schema", QUESTIONS).get("structured_output")
+        if out is None:
+            continue  # try again next tick
+        update(c, t["id"], checked=1)
+        if out["questions"]:
+            update(c, t["id"], status="blocked", note="needs answers: " + " ".join(out["questions"]))
+            comment(t, "Before I start on this tonight:\n\n" + "\n".join(f"- {q}" for q in out["questions"]))
+        log(f"checked {t['id']}: {len(out['questions'])} questions")
+
+
+def digest(c, now):
+    """Once per workday, at the first tick after stop_at: a notification with how the night went."""
+    f = HOME / "last_digest"
+    last = f.read_text() if f.exists() else ""
+    if last[:10] == str(now.date()):
+        return
+    f.write_text(now.isoformat(timespec="seconds"))
+    counts = c.execute("select status, count(*) from tasks where updated > ? and status in "
+                       "('done', 'blocked', 'failed', 'paused') group by status", (last,)).fetchall()
+    if counts:
+        usage = ", ".join(f"{u['account']} {u['week_pct']:.0f}%" for u in c.execute("select * from usage order by account"))
+        subprocess.run(["osascript", "-e", "on run argv", "-e",
+                        'display notification (item 1 of argv) with title "Night Shift"', "-e", "end run",
+                        ", ".join(f"{n} {status}" for status, n in counts) + f". Weekly use: {usage}"])
 
 
 def alive(pid):
@@ -253,17 +363,25 @@ def tick(cfg):
     if not night(cfg, now):
         for t in running:  # workers stop themselves at stop_at; this is the backstop
             os.killpg(t["pid"], signal.SIGTERM)
-        return
+        digest(c, now)
+        if now.time() < hm(cfg["check_at"]):
+            return
     if (HOME / "paused").exists():
         return log("paused (`nightshift.py unpause` to resume)")
     try:
         sync(cfg, c)
+        requeue(c)
     except RuntimeError as e:
         log(f"GitHub sync failed, using known tasks: {e}")
+    check(cfg, c, now)
+    if not night(cfg, now):
+        return
     todo = c.execute("select * from tasks where status in ('queued', 'paused') "
                      "order by status='paused' desc, created").fetchall()
     if running or todo:
-        subprocess.Popen(["caffeinate", "-i", "-t", "400"])  # keep the Mac awake until the next tick
+        # Keep the Mac awake until the next tick. In its own session: launchd kills what a tick leaves in its group.
+        subprocess.Popen(["caffeinate", "-i", "-t", "400"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     busy = {t["account"] for t in running}
     readings = {a: reading(c, a) for a in cfg["accounts"]}
     # Use up open windows first, then the account whose weekly limit resets soonest.
@@ -292,17 +410,41 @@ def tick(cfg):
         log(f"{acct}: started {t['id']} {t['title']}")
 
 
-def make_worktree(cfg, t):
+def make_clone(cfg, t):
+    """A full local clone per task: hrm and platform can't be built in a git worktree (its .git is a file)."""
     path = cfg["repos"][t["repo"]]["path"]
-    sh(["git", "fetch", "-q", "origin"], path)
-    base = t["base"] or sh(["git", "rev-parse", "--abbrev-ref", "origin/HEAD"], path).strip().split("/", 1)[1]
-    branch = f"nightshift/{t['num']}-{slug(t['title'], 40)}"
-    wt = str(HOME / "work" / slug(t["id"]))
-    exists = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/heads/{branch}"], cwd=path,
+    dest = str(HOME / "work" / slug(t["id"]))
+    shutil.rmtree(dest, ignore_errors=True)  # left over from a clone that failed half-way
+    sh(["git", "clone", "-q", "--no-checkout", path, dest])  # hardlinks the objects, so it's quick and small
+    sh(["git", "remote", "set-url", "origin", sh(["git", "remote", "get-url", "origin"], path).strip()], dest)
+    for key in ("user.name", "user.email"):
+        value = subprocess.run(["git", "config", "--local", key], cwd=path, capture_output=True, text=True).stdout.strip()
+        if value:
+            sh(["git", "config", key, value], dest)
+    sh(["git", "fetch", "-q", "--prune", "origin"], dest)
+    sh(["git", "remote", "set-head", "origin", "-a"], dest)
+    base = t["base"] or sh(["git", "rev-parse", "--abbrev-ref", "origin/HEAD"], dest).strip().split("/", 1)[1]
+    branch = t["branch"] or f"nightshift/{t['num']}-{slug(t['title'], 40)}"
+    pushed = subprocess.run(["git", "rev-parse", "-q", "--verify", f"origin/{branch}"], cwd=dest,
                             capture_output=True).returncode == 0
-    sh(["git", "worktree", "add", wt, branch] if exists else
-       ["git", "worktree", "add", "-b", branch, wt, f"origin/{base}"], path)
-    return {"worktree": wt, "branch": branch, "base": base}
+    sh(["git", "checkout", "-q", "--no-track", "-B", branch, f"origin/{branch if pushed else base}"], dest)
+    return {"clone": dest, "branch": branch, "base": base}
+
+
+def drop_clone(c, t):
+    """Free a closed task's disk space, unless its clone has work that isn't on GitHub."""
+    if not t["clone"] or not os.path.isdir(t["clone"]):
+        return
+    if (sh(["git", "status", "--porcelain"], t["clone"]).strip()
+            or sh(["git", "log", "--oneline", "--branches", "--not", "--remotes"], t["clone"]).strip()):
+        return log(f"{t['id']}: closed, but {t['clone']} has unpushed work, so it stays")
+    shutil.rmtree(t["clone"])
+    update(c, t["id"], clone=None)
+
+
+def failed(cfg, t):
+    t["fails"] += 1
+    return "failed" if t["fails"] >= cfg["max_fails"] else "paused"
 
 
 def work(cfg, tid, acct):
@@ -311,22 +453,25 @@ def work(cfg, tid, acct):
     t = dict(c.execute("select * from tasks where id=?", (tid,)).fetchone())
     try:
         env = claude_env(acct)
-        if not t["worktree"]:
-            t.update(make_worktree(cfg, t))
-            update(c, tid, worktree=t["worktree"], branch=t["branch"], base=t["base"])
+        if not t["clone"]:
+            t.update(make_clone(cfg, t))
             setup = cfg["repos"][t["repo"]].get("setup")
             if setup:
-                sh(["sh", "-c", setup], t["worktree"])
-    except RuntimeError as e:
-        return update(c, tid, status="blocked", pid=None, note=str(e))
+                sh(["sh", "-c", setup], t["clone"])
+            update(c, tid, clone=t["clone"], branch=t["branch"], base=t["base"])
+    except RuntimeError as e:  # often just the network, so try again; the next try starts from a new clone
+        status = failed(cfg, t)
+        log(f"{acct}: {tid} -> {status}: {e}")
+        return update(c, tid, status=status, pid=None, fails=t["fails"], note=str(e))
     first = not t["session"]
     sid = t["session"] or str(uuid.uuid4())
     update(c, tid, session=sid)
-    cmd = [cfg["claude"], "-p", (TASK if first else RESUME).format(**t), "--model", cfg["model"],
-           "--permission-mode", cfg["permission_mode"], "--output-format", "stream-json", "--verbose"]
+    cmd = [cfg["claude"], "-p", (TASK if first else RESUME).format(**t), "--model", t["model"] or cfg["model"],
+           "--effort", t["effort"] or cfg["effort"], "--permission-mode", cfg["permission_mode"],
+           "--output-format", "stream-json", "--verbose"]
     cmd += ["--session-id", sid] if first else ["--resume", sid]
-    log(f"{acct}: {'starting' if first else 'resuming'} {tid} (session {sid}) in {t['worktree']}")
-    proc = subprocess.Popen(cmd, cwd=t["worktree"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    log(f"{acct}: {'starting' if first else 'resuming'} {tid} (session {sid}) in {t['clone']}")
+    proc = subprocess.Popen(cmd, cwd=t["clone"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     latest, stopped, started = {"r": reading(c, acct)}, [], time.time()
 
     def watchdog():
@@ -354,19 +499,22 @@ def work(cfg, tid, acct):
 
     text = result.get("result") or ""
     verdict = re.search(r"NIGHTSHIFT: (done|blocked)\b[ \t]*(.*)", text)
-    if stopped:
-        status, note = "paused", stopped[0]
-    elif verdict:
+    if verdict:
         status, note = verdict.group(1), verdict.group(2).strip()
+    elif stopped:
+        status, note = "paused", stopped[0]
     elif "hit your" in text and "limit" in text:  # usage limit hit before the watchdog caught it
         status, note = "paused", text.strip()[:200]
     else:
-        t["fails"] += 1
-        status = "failed" if t["fails"] >= cfg["max_fails"] else "paused"
+        status = failed(cfg, t)
         note = "ended without a verdict: " + (text.strip()[-200:] or f"exit {proc.returncode}")
     update(c, tid, status=status, note=note, pid=None, fails=t["fails"],
            cost=t["cost"] + (result.get("total_cost_usd") or 0))
     log(f"{acct}: {tid} -> {status}: {note}")
+    if status == "blocked":
+        comment(t, "I'm blocked on this.\n\n" + (re.sub(r"\n?.*NIGHTSHIFT: .*", "", text).strip() or note))
+    elif status == "failed":
+        comment(t, f"I gave up on this after {t['fails']} tries. The last one {note}")
 
 
 # --- commands --------------------------------------------------------------------------
@@ -394,6 +542,10 @@ def status(cfg):
         print(f"  {a:10} 5h {r['five_pct']:3.0f}% resets {when(r['five_reset'])}   "
               f"week {r['week_pct']:3.0f}% resets {when(r['week_reset'])}   "
               f"read {int((time.time() - r['at']) / 60)}m ago   {blocker(cfg, r, now) or 'usable'}")
+        measured = day_use(cfg, c.execute("select at, week_pct, week_reset from usage_log where account=? order by at",
+                                          (a,)).fetchall())
+        if measured is not None:
+            print(f"  {'':10} a working day takes {measured:.0f}% of the week (day_use_pct is {cfg['day_use_pct']})")
     print()
     for t in c.execute("select * from tasks where status != 'closed' order by updated desc"):
         print(f"  {t['status']:8} {t['id']:36} {t['account'] or '':10} ${t['cost']:6.2f}  {t['title'][:50]}")
@@ -411,7 +563,7 @@ def resume(cfg, ref):
         time.sleep(2)
     update(c, t["id"], status="held", pid=None, note="held: resumed by hand")
     print(f"{t['id']} is held: the runner leaves it alone until `nightshift.py release {t['num']}`.")
-    os.chdir(t["worktree"])
+    os.chdir(t["clone"])
     os.execvp("claude", ["claude", "--resume", t["session"]])
 
 
