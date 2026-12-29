@@ -3,7 +3,7 @@
 Works through your GitHub issues overnight with Claude Code, across your Claude accounts, and stops in time to leave you a fresh 5-hour window in the morning.
 
 ```
-Day      add tasks on the page, or turn rough notes into issues with /nightshift-plan
+Day      add tasks in the app, or turn rough notes into issues with /nightshift-plan
 18:30    unclear issues get a question as a comment; you answer there
 Night    build -> self-review -> draft PR -> fix CI
 08:30    one notification: how many done, blocked or failed
@@ -19,34 +19,45 @@ Morning  review the PRs; reply on blocked issues and they run again tonight
 - **Sessions.** Every account shares `~/.claude`, and the account is chosen per run by token. So `claude --resume <id>` works from any account.
 - **Clones.** Each task gets its own clone in `~/.nightshift/work/`, not a worktree: hrm and platform can't be built in a worktree. It's deleted when the issue closes, unless it has work that isn't on GitHub.
 
-## Setup
+## Install
 
-1. **Tokens, one per account.** Do this in a normal terminal. Sign in to the account on claude.ai in your browser, then run:
-   ```bash
-   claude setup-token                                          # prints a 1-year token
-   security add-generic-password -U -s nightshift -a work1 -w  # paste it when asked
-   ```
-   Switch the browser to the other account and repeat with `-a work2`. The names must match `accounts` in the config. One account is fine too: list only that one.
-2. **Config and the plan command.** From this folder:
-   ```bash
-   mkdir -p ~/.nightshift && cp config.example.json ~/.nightshift/config.json
-   ln -s "$PWD/commands/nightshift-plan.md" ~/.claude/commands/
-   ```
-   In the config:
-   - `repos` maps each GitHub `owner/repo` to its local clone.
-   - `setup` (optional, per repo) is a shell command run once in each new clone, e.g. `"setup": "cp /path/to/hrm/.env . && yarn install"`.
-   - `model` and `effort` are the defaults for every task.
-3. **Check.** Run `python3 nightshift.py probe`. It should show usage for every account. A token doesn't say whose it is, so to be sure, compare with what `/usage` shows when you're logged in to that account.
-4. **Schedule.** Run `python3 nightshift.py ui` and click "Turn on the schedule" (or run `python3 nightshift.py install`). From then on the page is always at http://localhost:4774.
-   - If macOS asks whether python3 may access the Desktop folder, allow it.
-   - If `~/.nightshift/tick.log` says "Operation not permitted", give python3 Full Disk Access.
-5. **Leave the Mac plugged in** with the lid open. The runner keeps it awake while it works.
+You need a Mac with git, Xcode's Command Line Tools (`xcode-select --install`), [Claude Code](https://code.claude.com/docs), and the GitHub CLI signed in (`gh auth login`). Then run:
+
+```bash
+gh api repos/maheshBawa/nightshift/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
+```
+
+It builds **Night Shift** into `~/Applications`, adds the `nightshift` command to `~/.local/bin`, and opens the app. From a clone, `./install.sh` installs that version instead. Run it again to update; tasks that are running carry on.
+
+In the app:
+
+1. **Add your Claude accounts** in Settings. For each one, sign in on claude.ai in your browser, run `claude setup-token`, and paste the token. It's kept in your Keychain.
+2. **Pick your repos.** Give it the folder your clones are in. If macOS asks about folder access, allow it.
+3. **Turn on the schedule.** Then leave the Mac plugged in with the lid open; Night Shift keeps it awake while it works.
+
+To uninstall, run `nightshift uninstall` and move the app to the Trash.
+
+### More settings
+
+Everything else has a default. To change one, add it to `~/.nightshift/config.json`:
+
+| Setting | Default | |
+|---|---|---|
+| `workdays` | `["Mon", …, "Fri"]` | On other days it runs all day |
+| `stop_at`, `work_start` | `"08:30"`, `"09:00"` | When runs stop, and when you need a fresh 5-hour window |
+| `check_at`, `night_start` | `"18:30"`, `"19:00"` | When it asks about unclear issues, and when runs start |
+| `day_use_pct` | `15` | Weekly % to leave for each working day |
+| `max_pct` | `95` | Never go above this in either window |
+| `model`, `effort` | `"opus"`, `"high"` | Defaults for every task |
+| `max_minutes_per_run`, `max_fails` | `180`, `3` | When a run is paused, and when a task is given up |
+
+A repo can also have a `setup` command that runs once in each new clone, next to its `path`: `"setup": "cp /path/to/hrm/.env . && yarn install"`.
 
 ## Tasks
 
 There are three ways to add one. Each ends up as a GitHub issue in a configured repo, with the `nightshift` label and assigned to you.
 
-- **The page:** `python3 nightshift.py ui`, or http://localhost:4774 once the schedule is on. Add a task, queue an issue that already exists, answer questions, see progress and usage, or pause. It only works on this Mac.
+- **The app,** or http://localhost:4774 in a browser while the app is open or the schedule is on. Add a task, queue an issue that already exists, answer questions, see progress and usage, or pause. It only works on this Mac.
 - **`/nightshift-plan <rough notes>` in Claude Code:** best for rough or bigger ideas. It finds the code, asks what's unclear, shows you drafts, and creates the issues once you agree.
 - **GitHub itself,** also from your phone: add the label to an issue and assign it to yourself.
 
@@ -63,8 +74,7 @@ To drop a task, close the issue or remove the label.
 ## Commands
 
 ```bash
-alias nightshift="python3 ~/Desktop/repositories/revocare/nightshift/nightshift.py"
-nightshift ui              # open the page
+nightshift ui              # open the page in your browser
 nightshift status          # accounts, tasks, PRs, notes
 nightshift resume 123      # continue issue 123's session here; the runner leaves it alone after
 nightshift release 123     # give it back to the runner, e.g. to act on comments you left on its PR
@@ -77,6 +87,8 @@ Logs are in `~/.nightshift/logs/`.
 
 Runs use `--permission-mode auto` with your own `gh` login, so Claude can push branches and open PRs in any repo you can. Turn on branch protection for `main` in each repo. Nothing merges by itself. Only comments from people with access to the repo restart a task. The page only listens on this Mac, and other websites can't use it.
 
-To turn the schedule off: `launchctl bootout gui/$(id -u)/com.revocare.nightshift` and the same with `com.revocare.nightshift-ui`, then delete both files from `~/Library/LaunchAgents/`.
+## Working on it
 
-Tests: `python3 test_nightshift.py`.
+- `nightshift.py` is the runner, `ui.py` and `ui.html` the page, and `mac/` the app around them. Python's standard library only.
+- `python3 test_nightshift.py` runs the tests, and `python3 nightshift.py ui` runs the page from the clone.
+- `./install.sh` puts your version in the app.

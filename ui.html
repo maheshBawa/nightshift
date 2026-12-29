@@ -32,7 +32,7 @@ a { color: var(--accent); text-underline-offset: 2px; }
 header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
 #headline { font-size: 26px; font-weight: 680; letter-spacing: -.015em; line-height: 1.25; text-wrap: balance; }
 #usage { display: flex; flex-wrap: wrap; gap: 14px 40px; margin: 22px 0 28px; padding: 16px 0; border-block: 1px solid var(--line); }
-.meter { flex: 1 1 220px; max-width: 420px; }
+.meter { flex: 1 1 320px; max-width: 420px; }
 .meter p { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
 .meter b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .bar { position: relative; height: 6px; margin-top: 7px; border-radius: 3px; background: var(--line); }
@@ -46,6 +46,7 @@ form { display: grid; gap: 14px; }
 label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
 label small { font-weight: 400; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-weight: 400; }
+select { appearance: none; -webkit-appearance: none; padding-right: 30px; background: var(--field) url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23808aa0' stroke-width='1.6'><path d='M1 1l4 4 4-4'/></svg>") no-repeat right 12px center; }
 textarea { resize: vertical; min-height: 76px; }
 ::placeholder { color: var(--muted); opacity: .8; }
 .row { display: flex; gap: 10px; }
@@ -80,6 +81,18 @@ section > h2 { margin-bottom: 8px; }
 form > .msg:empty { margin-top: -14px; }
 .msg.bad { color: var(--bad); }
 .msg.good { color: var(--good); }
+dialog { width: min(600px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 22px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: rgb(8 12 22 / .5); }
+dialog section { margin-top: 22px; }
+dialog h3 { font-size: 15px; }
+dialog form { margin-top: 12px; }
+dialog form > button { justify-self: start; }
+dialog ul { margin: 8px 0 0; padding: 0; list-style: none; }
+dialog li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
+dialog li label { display: flex; flex: 1; gap: 10px; align-items: baseline; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+dialog li input { flex: none; width: auto; }
+dialog > .meta { margin-top: 22px; }
+code { font: 12px ui-monospace, monospace; white-space: nowrap; }
 @media (max-width: 800px) {
   main { grid-template-columns: minmax(0, 1fr); }
   #headline { font-size: 22px; }
@@ -91,8 +104,12 @@ form > .msg:empty { margin-top: -14px; }
 <div class="wrap">
   <header>
     <div><h1>Night Shift</h1><p id="headline">Loading…</p></div>
-    <button id="pause" hidden></button>
+    <div class="acts"><button id="open-settings">Settings</button><button id="pause" hidden></button></div>
   </header>
+  <div class="notice" id="setup" hidden>
+    <span>Add a Claude account and pick your repos to get started.</span>
+    <button class="primary" id="start-setup">Set up Night Shift</button>
+  </div>
   <div class="notice" id="schedule" hidden>
     <span>Nothing runs at night until you turn on the schedule.</span>
     <button class="primary" id="install">Turn on the schedule</button>
@@ -131,6 +148,37 @@ form > .msg:empty { margin-top: -14px; }
     <div id="tasks"></div>
   </main>
 </div>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="head"><h2 id="settings-title">Settings</h2><button class="quiet" id="close-settings">Close</button></div>
+  <section>
+    <h3>Claude accounts</h3>
+    <p class="meta">With more than one, tasks run side by side.</p>
+    <ul id="accounts"></ul>
+    <form id="account">
+      <p class="meta">To add one, sign in to that account on claude.ai in your browser. Then run <code>claude setup-token</code> in a terminal and paste the token it prints.</p>
+      <div class="row">
+        <label style="flex:0 1 130px">Name <input name="name" required autocomplete="off" spellcheck="false" maxlength="30"></label>
+        <label>Token <input name="token" type="password" required autocomplete="off" placeholder="sk-ant-oat…"></label>
+      </div>
+      <button>Add account</button>
+      <p class="msg" role="status"></p>
+    </form>
+  </section>
+  <section>
+    <h3>Repos</h3>
+    <form id="find">
+      <label>Folder with your clones
+        <span class="row"><input name="folder" required autocomplete="off" spellcheck="false"><button style="flex:none">Find repos</button></span></label>
+      <p class="msg" role="status"></p>
+    </form>
+    <form id="repos">
+      <ul></ul>
+      <button class="primary">Save repos</button>
+      <p class="msg" role="status"></p>
+    </form>
+  </section>
+  <p class="meta">Hours, limits and defaults are in <code>~/.nightshift/config.json</code>.</p>
+</dialog>
 <script>
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {  // text only, never HTML: titles and notes come from GitHub
@@ -161,17 +209,20 @@ async function act(button, message, path, body) {
     const r = await call(path, body);
     render(r.state);
     say(r.message || "", "good");
-    return true;
+    return r;
   } catch (e) {
-    say(e instanceof TypeError ? "The page lost its connection to Night Shift. Start it again with nightshift.py ui." : e.message, "bad");
+    say(e instanceof TypeError ? "The page lost its connection. Open Night Shift again." : e.message, "bad");
     return false;
   } finally { button.disabled = false; }
 }
+
+const ready = s => s.accounts.length && Object.keys(s.repos).length;
 
 function headline(s) {
   const running = s.tasks.filter(t => t.status === "running").length;
   const waiting = s.tasks.filter(t => ["queued", "paused"].includes(t.status)).length;
   const count = waiting ? `${waiting} ${waiting === 1 ? "task" : "tasks"} queued` : "nothing queued";
+  if (!ready(s)) return "Not set up yet.";
   if (!s.installed) return `Schedule off, ${count}.`;
   if (s.paused) return `Paused. No new runs until you turn it back on; ${count}.`;
   if (!s.night) return `Starts ${s.change ? when(s.change, s.now) : ""}, ${count}.`;
@@ -259,9 +310,12 @@ function tasks(s) {
 function render(s) {
   S = s;
   $("#headline").textContent = headline(s);
-  $("#pause").hidden = false;
+  $("#pause").hidden = !ready(s);
+  $("#setup").hidden = ready(s);
   $("#pause").textContent = s.paused ? "Turn back on" : "Pause";
-  $("#schedule").hidden = s.installed;
+  $("#schedule").hidden = s.installed || !ready(s);
+  $("#usage").hidden = !s.accounts.length;
+  choices(s);
   usage(s);
   tasks(s);
 }
@@ -272,11 +326,63 @@ function fill(select, values, first) {
 
 $("#pause").onclick = e => act(e.target, $("#status"), "pause", { on: !S.paused });
 $("#install").onclick = e => act(e.target, $("#status"), "install", {});
-for (const form of [$("#add"), $("#queue")]) form.onsubmit = async e => {
+// The add form's choices, redrawn only when settings change so a half-filled form stays as it is.
+let shown;
+function choices(s) {
+  const key = JSON.stringify([s.repos, s.model, s.effort]);
+  if (key === shown) return;
+  shown = key;
+  const f = $("#add"), repo = f.repo.value || (() => { try { return localStorage.repo; } catch {} })();
+  fill(f.repo, Object.keys(s.repos).sort((a, b) => a.split("/")[1].localeCompare(b.split("/")[1])));
+  if (s.repos[repo]) f.repo.value = repo;
+  fill(f.model, ["opus", "sonnet", "haiku"].filter(m => m !== s.model), `Default (${s.model})`);
+  fill(f.effort, ["low", "medium", "high", "xhigh"].filter(m => m !== s.effort), `Default (${s.effort})`);
+}
+
+function nextName() {
+  let i = 1;
+  while (S.accounts.some(a => a.name === `work${i}`)) i++;
+  $("#account").name.value = `work${i}`;
+}
+
+function listAccounts() {
+  $("#accounts").replaceChildren(...S.accounts.map(({ name, reading: r }) => {
+    const b = el("button", { type: "button", className: "quiet", textContent: "Remove" });
+    b.onclick = () => act(b, $("#account .msg"), "forget", { name }).then(listAccounts);
+    return el("li", {}, el("span", {}, name, el("span", { className: "meta", textContent: r ? `  ${r.week_pct}% of the week used` : "" })), b);
+  }));
+}
+
+function listRepos(found) {
+  $("#repos").hidden = !Object.keys(found).length;
+  $("#repos ul").replaceChildren(...Object.entries(found).sort(([a], [b]) => a.localeCompare(b)).map(([repo, path]) => {
+    const box = el("input", { type: "checkbox", value: repo, checked: repo in S.repos });
+    box.dataset.path = path;
+    return el("li", {}, el("label", {}, box, el("span", {}, repo, el("br"), el("small", { textContent: path.replace(S.home, "~") }))));
+  }));
+}
+
+function openSettings() {
+  document.querySelectorAll("dialog .msg").forEach(m => { m.textContent = ""; });
+  const first = Object.values(S.repos)[0];
+  $("#find").folder.value = first ? first.replace(S.home, "~").replace(/\/[^/]+$/, "") : "~/";
+  listAccounts();
+  listRepos(S.repos);
+  nextName();
+  $("#settings").showModal();
+}
+$("#open-settings").onclick = $("#start-setup").onclick = openSettings;
+$("#close-settings").onclick = () => $("#settings").close();
+
+for (const form of document.forms) form.onsubmit = async e => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(form));
-  if (await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data)) {
+  if (form.id === "repos") data.repos = Object.fromEntries([...form.querySelectorAll("input:checked")].map(b => [b.value, b.dataset.path]));
+  const r = await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data);
+  if (r?.found) listRepos(r.found);
+  else if (r && form.id !== "repos") {
     form.reset();
+    if (form.id === "account") { listAccounts(); nextName(); }
     if (data.repo) { form.repo.value = data.repo; try { localStorage.repo = data.repo; } catch {} }
   }
 };
@@ -286,10 +392,6 @@ const poll = () => { if (!document.hidden && !typing()) call("state").then(rende
 const pull = () => { if (!document.hidden) call("sync", {}).then(r => { if (!typing()) render(r.state); }).catch(e => { $("#status").textContent = `Couldn't refresh from GitHub: ${e.message}`; $("#status").className = "msg bad"; }); };
 
 call("state").then(s => {
-  fill($("#add").repo, s.repos.slice().sort((a, b) => a.split("/")[1].localeCompare(b.split("/")[1])));
-  fill($("#add").model, ["opus", "sonnet", "haiku"].filter(m => m !== s.model), `Default (${s.model})`);
-  fill($("#add").effort, ["low", "medium", "high", "xhigh"].filter(m => m !== s.effort), `Default (${s.effort})`);
-  try { if (s.repos.includes(localStorage.repo)) $("#add").repo.value = localStorage.repo; } catch {}
   render(s);
   pull();
   setInterval(poll, 15000);

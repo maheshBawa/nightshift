@@ -1,10 +1,13 @@
 """The Night Shift page: add tasks, answer questions and see how the night is going. Only reachable from this Mac."""
 import datetime as dt
 import json
+import os
 import re
+import threading
 import time
 import traceback
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,7 +33,7 @@ def state(cfg):
                       "from tasks where status != 'closed' order by created").fetchall()
     return {"now": now.timestamp(), "night": n.night(cfg, now), "change": change and change.timestamp(),
             "paused": (n.HOME / "paused").exists(), "installed": n.installed(), "check_at": cfg["check_at"],
-            "repos": list(cfg["repos"]), "model": cfg["model"], "effort": cfg["effort"], "max_pct": cfg["max_pct"],
+            "repos": {r: v["path"] for r, v in cfg["repos"].items()}, "home": str(Path.home()), "model": cfg["model"], "effort": cfg["effort"], "max_pct": cfg["max_pct"],
             "accounts": accounts, "tasks": [dict(t) for t in tasks]}
 
 
@@ -95,7 +98,7 @@ def queue(cfg, body):
         raise Problem("Paste the issue's full link, like https://github.com/owner/repo/issues/12.")
     repo = next((r for r in cfg["repos"] if r.lower() == m.group(1).lower()), None)
     if not repo:
-        raise Problem(f"{m.group(1)} isn't set up. Add it to repos in ~/.nightshift/config.json.")
+        raise Problem(f"{m.group(1)} isn't set up. Add it in Settings first.")
     with_label(cfg, repo, ["gh", "issue", "edit", m.group(2), "-R", repo, "--add-label", cfg["label"], "--add-assignee", "@me"])
     refresh(cfg, repo)
     return {"message": f"Queued issue #{m.group(2)}."}
@@ -134,10 +137,82 @@ def pause(cfg, body):
 
 def install(cfg, body):
     n.install()
-    return {"message": "Schedule on. If macOS asks to let python3 use your Desktop folder, click Allow."}
+    return {"message": "Schedule on. If macOS asks whether Night Shift can use a folder, click Allow."}
 
 
-ACTIONS = {f.__name__: f for f in (add, queue, reply, again, remove, sync, pause, install)}
+def account(cfg, body):
+    """Check a token with one tiny message, then keep it in the Keychain."""
+    name, token = text(body, "name", "a name"), re.sub(r"\s", "", text(body, "token", "the token"))  # terminals wrap it
+    if not re.fullmatch(r"\w[\w-]{0,29}", name) or name == "login":
+        raise Problem("Use letters, digits and hyphens for the name.")
+    if not re.fullmatch(r"sk-ant-oat[\w-]{20,}", token):
+        raise Problem("That isn't a token from `claude setup-token`. Those start with sk-ant-oat.")
+    c = n.db()
+    if not n.ask(cfg, c, name, "Reply with just: ok", "--model", "haiku", token=token):
+        raise Problem("Claude didn't accept that token. Run `claude setup-token` again and paste the new one.")
+    r, others = n.reading(c, name), [a for a in cfg["accounts"] if a != name]
+    twin = next((a for a in others if r and (n.reading(c, a) or {}).get("week_reset") == r["week_reset"]), None)
+    if twin:
+        c.execute("delete from usage where account=?", (name,))
+        raise Problem(f"That looks like the same Claude account as {twin}: their weekly limits reset at the same moment. "
+                      "Sign in to the other account in your browser, then run `claude setup-token` again.")
+    n.save_token(name, token)
+    n.save_config(accounts=others + [name] if name not in cfg["accounts"] else cfg["accounts"])
+    return {"message": f"{name} is ready."}
+
+
+def forget(cfg, body):
+    name = text(body, "name")
+    if name not in cfg["accounts"]:
+        raise Problem("That account isn't in the list any more.")
+    n.save_config(accounts=[a for a in cfg["accounts"] if a != name])
+    n.subprocess.run(["security", "delete-generic-password", "-s", "nightshift", "-a", name], capture_output=True)
+    return {"message": f"Removed {name} and its token."}
+
+
+def find(cfg, body):
+    """The GitHub repos cloned in a folder (or one level deeper) that you can push to."""
+    folder = Path(text(body, "folder", "a folder")).expanduser()
+    if not folder.is_dir():
+        raise Problem(f"There's no folder at {folder}.")
+    n.sh(["gh", "api", "user"])  # one clear error if gh isn't signed in
+    clones = {}
+    for git in sorted([*folder.glob("*/.git"), *folder.glob("*/*/.git")], key=lambda p: len(str(p))):
+        if git.is_dir():  # a file means a worktree or submodule
+            origin = n.subprocess.run(["git", "remote", "get-url", "origin"], cwd=git.parent, capture_output=True, text=True).stdout
+            m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?/?$", origin.strip())
+            if m:
+                clones.setdefault(m.group(1), []).append(git.parent)
+
+    def look(item):
+        name, paths = item
+        try:
+            info = json.loads(n.sh(["gh", "repo", "view", name, "--json", "nameWithOwner,viewerPermission"]))
+        except RuntimeError:
+            return None  # deleted, or no access
+        if info["viewerPermission"] not in ("WRITE", "MAINTAIN", "ADMIN"):
+            return None
+        return info["nameWithOwner"], next((p for p in paths if p.name == name.split("/")[1]), paths[0])
+
+    with ThreadPoolExecutor(8) as pool:
+        found = dict(filter(None, pool.map(look, clones.items())))
+    if not found:
+        raise Problem(f"No clones of GitHub repos you can push to in {folder}. If macOS asked about folder access, allow it and try again.")
+    return {"found": {**{r: str(p) for r, p in found.items()}, **{r: v["path"] for r, v in cfg["repos"].items()}}}
+
+
+def repos(cfg, body):
+    chosen = body.get("repos") or {}
+    for name, path in chosen.items():
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", name) or not (Path(path) / ".git").is_dir():
+            raise Problem(f"{path} isn't a clone of {name}.")
+    if not chosen:
+        raise Problem("Pick at least one repo.")
+    n.save_config(repos={name: {**cfg["repos"].get(name, {}), "path": path} for name, path in sorted(chosen.items())})
+    return {"message": "Repos saved."}
+
+
+ACTIONS = {f.__name__: f for f in (add, queue, reply, again, remove, sync, pause, install, account, forget, find, repos)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -174,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
 
         def run():
             cfg, body = n.load_config(), json.loads(self.rfile.read(size) or b"{}")
-            return {**action(cfg, body), "state": state(cfg)}
+            return {**action(cfg, body), "state": state(n.load_config())}
         self.attempt(run)
 
     def attempt(self, make):
@@ -191,7 +266,15 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def stop_with(parent):
+    """The app starts this server, so don't outlive it, even if it's force-quit."""
+    while os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
 def serve(open_page):
+    threading.Thread(target=stop_with, args=(os.getppid(),), daemon=True).start()
     url = f"http://localhost:{PORT}"
     while True:
         try:
