@@ -20,6 +20,10 @@ iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns
 wait $!
 
 cp Info.plist "$APP/Contents/"
+VERSION="$(git log -1 --format=%cd --date=format:%Y.%-m.%-d)"
+COMMIT="$(git rev-parse HEAD)"  # how the app finds out what's new on GitHub
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace Commit -string "$COMMIT" "$APP/Contents/Info.plist"
 cp ../nightshift.py ../ui.py ../ui.html "$APP/Contents/Resources/"
 cp ../commands/nightshift-plan.md "$APP/Contents/Resources/commands/"
 # Ad-hoc signature: Apple silicon needs one. The app is built on this Mac, so Gatekeeper doesn't get involved.

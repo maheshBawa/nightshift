@@ -143,6 +143,10 @@ code { font: 12px ui-monospace, monospace; white-space: nowrap; }
     <span id="permit-why"></span>
     <button class="primary" id="open-permissions">Review permissions</button>
   </div>
+  <div class="notice" id="update" hidden>
+    <span role="status"></span>
+    <button class="primary">Update</button>
+  </div>
   <p class="msg" id="status" role="status"></p>
   <div id="usage"></div>
   <main>
@@ -208,6 +212,14 @@ code { font: 12px ui-monospace, monospace; white-space: nowrap; }
     <form id="repos">
       <ul></ul>
       <button class="primary">Save repos</button>
+      <p class="msg" role="status"></p>
+    </form>
+  </section>
+  <section>
+    <h3>Updates</h3>
+    <form id="news">
+      <p class="meta" id="version"></p>
+      <button>Check for updates</button>
       <p class="msg" role="status"></p>
     </form>
   </section>
@@ -366,6 +378,7 @@ function tasks(s) {
 }
 
 function render(s) {
+  if (S && S.version !== s.version) return location.reload();  // updated while this page was open
   S = s;
   $("#headline").textContent = headline(s);
   $("#pause").hidden = !ready(s);
@@ -375,6 +388,7 @@ function render(s) {
   $("#usage").hidden = !s.accounts.length;
   choices(s);
   warn();
+  drawUpdate();
   usage(s);
   tasks(s);
   drawTerminal();
@@ -467,6 +481,23 @@ function warn() {
     : missing ? `Night Shift needs your OK to use your ${missing.split("/").pop()} folder before it can build tasks.`
     : blocked.length ? `The schedule can't open ${blocked.map(([r]) => r.split("/")[1]).join(", ")} (${blocked[0][1].toLowerCase()}).` : "";
 }
+
+// Updates. `news` is what GitHub has that this version doesn't: the title of each change, newest first.
+let news = [], soon;
+function drawUpdate() {
+  const running = S.update === "running", more = news.length - 3;
+  $("#update").hidden = !news.length && !S.update;
+  $("#update button").hidden = running;
+  $("#update span").textContent = running ? "Updating. Night Shift restarts by itself, usually within a minute. Tasks that are running carry on."
+    : S.update ? `The update didn't work, so you still have the version you had (${S.update}). Details are in ~/.nightshift/update.log.`
+    : `New version: ${news.slice(0, 3).join("; ")}${more > 0 ? `, and ${more} more` : ""}. Updating restarts the app, so finish what you're typing first.`;
+  $("#version").textContent = S.version ? `You have version ${S.version}.` : "This runs from a clone, so update it with git pull.";
+  $("#news button").hidden = !S.version;
+  clearTimeout(soon);
+  if (running) soon = setTimeout(poll, 2000);
+}
+const checkNews = () => S.version && call("news", {}).then(r => { news = r.news; drawUpdate(); }).catch(() => {});  // offline: next time
+$("#update button").onclick = e => act(e.target, $("#status"), "update", {});
 
 // A task's terminal: what Claude says and runs, live. `watched` is the task it shows, `from` how much of the log it has.
 let watched, from;
@@ -565,6 +596,11 @@ for (const form of document.forms) form.onsubmit = async e => {
   if (form.id === "repos") data.repos = Object.fromEntries([...form.querySelectorAll("input:checked")].map(b => [b.value, b.dataset.path]));
   const r = await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data);
   if (r && form.id === "repos") permissions("check");
+  if (r?.news) {
+    news = r.news;
+    drawUpdate();
+    if (news.length) { $("#settings").close(); $("#update button").focus(); }
+  }
   if (r?.found) listRepos(r.found);
   else if (r && form.id !== "repos") {
     form.reset();
@@ -584,6 +620,12 @@ call("state").then(s => {
   pull();
   setInterval(poll, 15000);
   setInterval(pull, 120000);
+  checkNews();
+  setInterval(checkNews, 6 * 36e5);
+  try {
+    if (localStorage.version && localStorage.version !== s.version) { $("#status").textContent = `Updated to version ${s.version}.`; $("#status").className = "msg good"; }
+    localStorage.version = s.version || "";
+  } catch {}
 }).catch(e => { $("#headline").textContent = "Couldn't load. " + e.message; });
 </script>
 </body>
