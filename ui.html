@@ -32,7 +32,7 @@ a { color: var(--accent); text-underline-offset: 2px; }
 header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
 #headline { font-size: 26px; font-weight: 680; letter-spacing: -.015em; line-height: 1.25; text-wrap: balance; }
 #usage { display: flex; flex-wrap: wrap; gap: 14px 40px; margin: 22px 0 28px; padding: 16px 0; border-block: 1px solid var(--line); }
-.meter { flex: 1 1 220px; max-width: 420px; }
+.meter { flex: 1 1 320px; max-width: 420px; }
 .meter p { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
 .meter b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .bar { position: relative; height: 6px; margin-top: 7px; border-radius: 3px; background: var(--line); }
@@ -46,6 +46,7 @@ form { display: grid; gap: 14px; }
 label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
 label small { font-weight: 400; color: var(--muted); }
 input, textarea, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-weight: 400; }
+select { appearance: none; -webkit-appearance: none; padding-right: 30px; background: var(--field) url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23808aa0' stroke-width='1.6'><path d='M1 1l4 4 4-4'/></svg>") no-repeat right 12px center; }
 textarea { resize: vertical; min-height: 76px; }
 ::placeholder { color: var(--muted); opacity: .8; }
 .row { display: flex; gap: 10px; }
@@ -58,6 +59,7 @@ button:hover { border-color: var(--muted); }
 button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 button.quiet { padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 400; text-decoration: underline; text-underline-offset: 2px; }
 button.quiet:hover { color: var(--ink); }
+button.small { padding: 3px 11px; font-size: 13px; }
 button:disabled { opacity: .55; cursor: default; }
 
 .notice { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 20px; padding: 12px 16px; border: 1px solid var(--attn-line); border-radius: 10px; background: var(--attn-bg); }
@@ -80,6 +82,42 @@ section > h2 { margin-bottom: 8px; }
 form > .msg:empty { margin-top: -14px; }
 .msg.bad { color: var(--bad); }
 .msg.good { color: var(--good); }
+dialog { width: min(600px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 22px 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: rgb(8 12 22 / .5); }
+dialog section { margin-top: 22px; }
+dialog h3 { font-size: 15px; }
+dialog form { margin-top: 12px; }
+dialog form > button { justify-self: start; }
+dialog ul { margin: 8px 0 0; padding: 0; list-style: none; }
+dialog li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
+dialog li label { display: flex; flex: 1; gap: 10px; align-items: baseline; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+dialog li input { flex: none; width: auto; }
+[role=switch] { flex: none; position: relative; width: 42px; height: 25px; padding: 0; border-radius: 13px; background: var(--line); }
+[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: left .15s; }
+[role=switch][aria-checked=true] { border-color: var(--good); background: var(--good); }
+[role=switch][aria-checked=true]::after { left: 19px; }
+@media (prefers-reduced-motion: reduce) { [role=switch]::after { transition: none; } }
+dialog > .meta { margin-top: 22px; }
+#terminal { width: min(1000px, calc(100vw - 32px)); height: calc(100vh - 48px); }
+#terminal[open] { display: flex; flex-direction: column; gap: 12px; }
+#terminal h2 { overflow-wrap: anywhere; }
+#terminal .acts { margin: 0; }
+#log { flex: 1; min-height: 120px; margin: 0; padding: 14px 16px; overflow: auto; border-radius: 9px; background: #0d1220; color: #d5dbe8; font: 12.5px/1.55 ui-monospace, Menlo, monospace; }
+#log > * { display: grid; grid-template-columns: 46px minmax(0, 1fr); margin-top: 9px; }
+#log time { color: #8490a8; }
+#log pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+#log .run { margin-top: 18px; color: #f3c77a; font-weight: 600; }
+#log > :first-child { margin-top: 0; }
+#log .say { color: #fff; }
+#log .bad { color: #f4a198; }
+#log .about { color: #9db7f7; }
+#log .out { padding-left: 12px; border-left: 2px solid #29344b; color: #94a0b8; }
+#log .out.bad { border-color: #a34a42; color: #f4a198; }
+#log .sub > div { padding-left: 14px; border-left: 2px solid #3d4c70; }
+#log.live .do.open > div::after, #log.live > .run:last-child > div::after { content: "running…"; color: #6ecb9b; font-weight: 400; }
+#takeover { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; color: var(--muted); }
+#takeover code { white-space: normal; user-select: all; -webkit-user-select: all; }
+code { font: 12px ui-monospace, monospace; white-space: nowrap; }
 @media (max-width: 800px) {
   main { grid-template-columns: minmax(0, 1fr); }
   #headline { font-size: 22px; }
@@ -91,11 +129,19 @@ form > .msg:empty { margin-top: -14px; }
 <div class="wrap">
   <header>
     <div><h1>Night Shift</h1><p id="headline">Loading…</p></div>
-    <button id="pause" hidden></button>
+    <div class="acts"><button id="open-settings">Settings</button><button id="pause" hidden></button></div>
   </header>
+  <div class="notice" id="setup" hidden>
+    <span>Add a Claude account and pick your repos to get started.</span>
+    <button class="primary" id="start-setup">Set up Night Shift</button>
+  </div>
   <div class="notice" id="schedule" hidden>
     <span>Nothing runs at night until you turn on the schedule.</span>
     <button class="primary" id="install">Turn on the schedule</button>
+  </div>
+  <div class="notice" id="permit" hidden>
+    <span id="permit-why"></span>
+    <button class="primary" id="open-permissions">Review permissions</button>
   </div>
   <p class="msg" id="status" role="status"></p>
   <div id="usage"></div>
@@ -131,6 +177,53 @@ form > .msg:empty { margin-top: -14px; }
     <div id="tasks"></div>
   </main>
 </div>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="head"><h2 id="settings-title">Settings</h2><button class="quiet" id="close-settings">Close</button></div>
+  <section id="permissions">
+    <h3>Permissions</h3>
+    <p class="meta" id="permissions-hint"></p>
+    <ul></ul>
+  </section>
+  <section>
+    <h3>Claude accounts</h3>
+    <p class="meta">With more than one, tasks run side by side.</p>
+    <ul id="accounts"></ul>
+    <form id="account">
+      <p class="meta">To add one, sign in to that account on claude.ai in your browser. Then run <code>claude setup-token</code> in a terminal and paste the token it prints.</p>
+      <div class="row">
+        <label style="flex:0 1 130px">Name <input name="name" required autocomplete="off" spellcheck="false" maxlength="30"></label>
+        <label>Token <input name="token" type="password" required autocomplete="off" placeholder="sk-ant-oat…"></label>
+      </div>
+      <button>Add account</button>
+      <p class="msg" role="status"></p>
+    </form>
+  </section>
+  <section>
+    <h3>Repos</h3>
+    <form id="find">
+      <label>Folder with your clones
+        <span class="row"><input name="folder" required autocomplete="off" spellcheck="false"><button style="flex:none">Find repos</button></span></label>
+      <p class="msg" role="status"></p>
+    </form>
+    <form id="repos">
+      <ul></ul>
+      <button class="primary">Save repos</button>
+      <p class="msg" role="status"></p>
+    </form>
+  </section>
+  <p class="meta">Hours, limits and defaults are in <code>~/.nightshift/config.json</code>.</p>
+</dialog>
+<dialog id="terminal" aria-labelledby="terminal-title">
+  <div class="head"><h2 id="terminal-title"></h2><button class="quiet" id="close-terminal">Close</button></div>
+  <div class="acts"><span class="meta"></span><span class="acts"></span></div>
+  <div id="log" role="log" tabindex="0" aria-label="What Claude is doing"></div>
+  <p class="msg" role="status"></p>
+  <div id="takeover">
+    <button class="small">Take over in Terminal</button>
+    <span>Lets you type to Claude yourself. In cmux, run <code></code> instead.</span>
+    <button class="quiet" id="copy">Copy</button>
+  </div>
+</dialog>
 <script>
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {  // text only, never HTML: titles and notes come from GitHub
@@ -161,20 +254,25 @@ async function act(button, message, path, body) {
     const r = await call(path, body);
     render(r.state);
     say(r.message || "", "good");
-    return true;
+    return r;
   } catch (e) {
-    say(e instanceof TypeError ? "The page lost its connection to Night Shift. Start it again with nightshift.py ui." : e.message, "bad");
+    say(e instanceof TypeError ? "The page lost its connection. Open Night Shift again." : e.message, "bad");
     return false;
   } finally { button.disabled = false; }
 }
 
+let granted = [];  // what macOS allows: [[id, "on" | "off" | "ask"]…]
+const ready = s => s.accounts.length && Object.keys(s.repos).length;
+
 function headline(s) {
   const running = s.tasks.filter(t => t.status === "running").length;
   const waiting = s.tasks.filter(t => ["queued", "paused"].includes(t.status)).length;
+  const now = running ? `Working on ${running} ${running === 1 ? "task" : "tasks"}. ` : "";
   const count = waiting ? `${waiting} ${waiting === 1 ? "task" : "tasks"} queued` : "nothing queued";
-  if (!s.installed) return `Schedule off, ${count}.`;
-  if (s.paused) return `Paused. No new runs until you turn it back on; ${count}.`;
-  if (!s.night) return `Starts ${s.change ? when(s.change, s.now) : ""}, ${count}.`;
+  if (!ready(s)) return "Not set up yet.";
+  if (!s.installed) return `${now}Schedule off, ${count}.`;
+  if (s.paused) return `${now}Schedule paused, ${count}.`;
+  if (!s.night) return `${now}${now ? "The night starts" : "Starts"} ${s.change ? when(s.change, s.now) : ""}, ${count}.`;
   const until = s.change ? ` until ${when(s.change, s.now)}` : "";
   return running ? `Working on ${running} ${running === 1 ? "task" : "tasks"}${until}, ${waiting} more queued.` : `On${until}, ${count}.`;
 }
@@ -207,8 +305,17 @@ const GROUPS = [
   ["Running now", t => t.status === "running"],
   ["Queued", t => ["queued", "paused"].includes(t.status)],
   ["Finished", t => t.status === "done"],
-  ["With you", t => t.status === "held"],
+  ["Paused", t => t.status === "held"],
 ];
+
+// Pause and resume, for the task's card and its terminal: [text, action, tooltip].
+function controls(t) {
+  const now = [t.session ? "Resume now" : "Start now", "start", "Runs it straight away on your current limit, also in working hours"];
+  if (t.status === "running") return [["Pause", "hold", "Stops it here. It continues from the same point later"]];
+  if (t.status === "held") return [now, ["Back to the queue", "again", "Runs in the next night shift"]];
+  if (["queued", "paused"].includes(t.status)) return [now, ["Pause", "hold", "Keeps it out of the night shift until you resume it"]];
+  return [];
+}
 
 function card(t) {
   const pr = (t.note || "").match(/https:\/\/\S+\/pull\/(\d+)/);
@@ -220,7 +327,7 @@ function card(t) {
     b.onclick = () => act(b, $("#status"), path, { id: t.id, ...extra }).then(ok => { if (!ok) { msg.textContent = $("#status").textContent; msg.className = "msg bad"; $("#status").textContent = ""; } });
     return b;
   };
-  const settings = [t.base && `from ${t.base}`, t.model, t.effort && `${t.effort} effort`, t.status === "running" && `on ${t.account}`].filter(Boolean);
+  const settings = [t.base && `from ${t.base}`, t.model && (model(t.model)?.name || t.model), t.effort && `${t.effort} effort`, t.status === "running" && `on ${t.account}`].filter(Boolean);
   const meta = el("p", { className: "meta" }, `${t.repo.split("/")[1]} #${t.num}`, settings.length ? ` · ${settings.join(" · ")}` : "");
   if (pr) meta.append(" · ", el("a", { href: pr[0], target: "_blank", rel: "noreferrer", textContent: `Review PR #${pr[1]}` }));
   const card = el("article", { className: "task" }, el("h3", {}, el("a", { href: t.url, target: "_blank", rel: "noreferrer", textContent: t.title })), meta);
@@ -236,12 +343,14 @@ function card(t) {
     card.append(box);
     acts.append(send, button(t.status === "failed" ? "Try again as is" : "Run it anyway", "again"));
   } else if (t.status === "held") {
-    card.append(el("p", { className: "note", textContent: "You opened this session yourself, so the runner leaves it alone." }));
+    card.append(el("p", { className: "note", textContent: note === "paused by hand" ? "You paused this. The runner leaves it alone until you resume it."
+      : "You opened this in a terminal. Close it there before you resume it here." }));
   } else if (note && !["released", "answered on the issue"].includes(note)) {
     card.append(el("p", { className: "note", textContent: t.status === "paused" ? `Continues where it stopped (${note}).` : note }));
   }
   if (t.status === "done") { card.classList.add("done"); acts.append(button("Run again to act on PR comments", "again")); }
-  if (t.status === "held") acts.append(button("Give it back to the runner", "again"));
+  acts.prepend(...controls(t).map(([text, path, title]) => Object.assign(button(text, path, {}, "small"), { title })));
+  if (t.log) acts.append(el("button", { type: "button", className: "small", textContent: "Terminal", onclick: () => openTerminal(t.id) }));
   if (t.status !== "running") acts.append(button("Remove", "remove"));
   card.append(acts, msg);
   return card;
@@ -259,11 +368,16 @@ function tasks(s) {
 function render(s) {
   S = s;
   $("#headline").textContent = headline(s);
-  $("#pause").hidden = false;
-  $("#pause").textContent = s.paused ? "Turn back on" : "Pause";
-  $("#schedule").hidden = s.installed;
+  $("#pause").hidden = !ready(s);
+  $("#setup").hidden = ready(s);
+  $("#pause").textContent = s.paused ? "Turn schedule back on" : "Pause schedule";
+  $("#schedule").hidden = s.installed || !ready(s);
+  $("#usage").hidden = !s.accounts.length;
+  choices(s);
+  warn();
   usage(s);
   tasks(s);
+  drawTerminal();
 }
 
 function fill(select, values, first) {
@@ -271,12 +385,190 @@ function fill(select, values, first) {
 }
 
 $("#pause").onclick = e => act(e.target, $("#status"), "pause", { on: !S.paused });
-$("#install").onclick = e => act(e.target, $("#status"), "install", {});
-for (const form of [$("#add"), $("#queue")]) form.onsubmit = async e => {
+$("#install").onclick = e => act(e.target, $("#status"), "install", {}).then(() => permissions("check"));
+// The add form's choices, redrawn only when settings change so a half-filled form stays as it is.
+let shown;
+let models = ["opus", "sonnet", "haiku"].map(m => ({ id: m, alias: m, name: m, efforts: ["low", "medium", "high", "xhigh"] }));  // until Claude Code answers
+const model = id => models.find(m => m.id === id || m.alias === id);
+function choices(s) {
+  const key = JSON.stringify([s.repos, s.model, s.effort, models]);
+  if (key === shown) return;
+  shown = key;
+  const f = $("#add"), repo = f.repo.value || (() => { try { return localStorage.repo; } catch {} })();
+  fill(f.repo, Object.keys(s.repos).sort((a, b) => a.split("/")[1].localeCompare(b.split("/")[1])));
+  if (s.repos[repo]) f.repo.value = repo;
+  const chosen = f.model.value, item = m => el("option", { value: m.id, textContent: m.name }), older = models.filter(m => m.older);
+  f.model.replaceChildren(el("option", { value: "", textContent: `Default (${model(s.model)?.name || s.model})` }),
+    ...models.filter(m => !m.older).map(item), ...(older.length ? [el("optgroup", { label: "More models" }, ...older.map(item))] : []));
+  if (model(chosen)) f.model.value = model(chosen).id;
+  efforts();
+}
+
+function efforts() {  // each model has its own levels
+  const f = $("#add"), chosen = f.effort.value, levels = model(f.model.value || S.model)?.efforts || [];
+  fill(f.effort, levels, `Default (${S.effort})`);
+  if (levels.includes(chosen)) f.effort.value = chosen;
+}
+$("#add").model.onchange = efforts;
+
+function nextName() {
+  let i = 1;
+  while (S.accounts.some(a => a.name === `work${i}`)) i++;
+  $("#account").name.value = `work${i}`;
+}
+
+function listAccounts() {
+  $("#accounts").replaceChildren(...S.accounts.map(({ name, reading: r }) => {
+    const b = el("button", { type: "button", className: "quiet", textContent: "Remove" });
+    b.onclick = () => act(b, $("#account .msg"), "forget", { name }).then(listAccounts);
+    return el("li", {}, el("span", {}, name, el("span", { className: "meta", textContent: r ? `  ${r.week_pct}% of the week used` : "" })), b);
+  }));
+}
+
+function listRepos(found) {
+  $("#repos").hidden = !Object.keys(found).length;
+  $("#repos ul").replaceChildren(...Object.entries(found).sort(([a], [b]) => a.localeCompare(b)).map(([repo, path]) => {
+    const box = el("input", { type: "checkbox", value: repo, checked: repo in S.repos });
+    box.dataset.path = path;
+    return el("li", {}, el("label", {}, box, el("span", {}, repo, el("br"), el("small", { textContent: path.replace(S.home, "~") }))));
+  }));
+}
+
+// Permissions. Only the app can ask macOS about them; in a browser there's no `bridge`.
+const bridge = window.webkit?.messageHandlers?.permissions;
+async function permissions(...message) {
+  if (!bridge || !S) return;
+  granted = await bridge.postMessage([...message, ...Object.values(S.repos)]);
+  drawPermissions();
+  warn();
+}
+
+function drawPermissions() {
+  const about = id => id === "notifications" ? ["Notifications", `How the night went, on workdays at ${S.stop_at}`]
+    : id === "background" ? ["Run in the background", "So tasks run at night with the app closed"]
+    : [`${id.split("/").pop()} folder`, `For ${Object.entries(S.repos).filter(([, p]) => p.startsWith(id + "/")).map(([r]) => r.split("/")[1]).join(", ")}`];
+  $("#permissions-hint").textContent = bridge ? "Turn these on now, so nothing is waiting for you at night. To turn one off, macOS opens System Settings."
+    : "Open the Night Shift app to see and change these.";
+  $("#permissions ul").replaceChildren(...granted.map(([id, state]) => {
+    const [name, why] = about(id), b = el("button", { type: "button" });
+    b.setAttribute("role", "switch");
+    b.setAttribute("aria-checked", state === "on");
+    b.setAttribute("aria-label", name);
+    b.onclick = () => { b.disabled = true; permissions("allow", id).finally(() => { b.disabled = false; }); };
+    return el("li", {}, el("span", {}, name, el("br"), el("small", { className: "meta", textContent: state === "off" ? `${why}. Blocked: the switch opens System Settings.` : why })), b);
+  }));
+}
+
+// What would stop tasks from being built. Notifications are up to you, so they don't count.
+function warn() {
+  const blocked = Object.entries(S.unreadable), missing = granted.find(([id, state]) => state !== "on" && id !== "notifications")?.[0];
+  $("#permit").hidden = !ready(S) || !(blocked.length || missing);
+  $("#permit-why").textContent = missing === "background" ? "macOS is stopping Night Shift from running in the background."
+    : missing ? `Night Shift needs your OK to use your ${missing.split("/").pop()} folder before it can build tasks.`
+    : blocked.length ? `The schedule can't open ${blocked.map(([r]) => r.split("/")[1]).join(", ")} (${blocked[0][1].toLowerCase()}).` : "";
+}
+
+// A task's terminal: what Claude says and runs, live. `watched` is the task it shows, `from` how much of the log it has.
+let watched, from;
+function drawTerminal() {
+  const t = S.tasks.find(t => t.id === watched);
+  if (!t) return $("#terminal").close();  // none open, or it's no longer in the list
+  $("#terminal-title").textContent = t.title;
+  $("#terminal .meta").textContent = `${t.repo.split("/")[1]} #${t.num} · ${t.status === "running" ? `running on ${t.account}` : t.status === "held" ? "paused" : t.status === "paused" ? "queued" : t.status}`;
+  $("#terminal span.acts").replaceChildren(...controls(t).map(([text, path, title]) => {
+    const b = el("button", { type: "button", className: "small", textContent: text, title });
+    b.onclick = () => act(b, $("#terminal .msg"), path, { id: t.id }).then(follow);
+    return b;
+  }));
+  $("#log").classList.toggle("live", t.status === "running");
+  $("#takeover").hidden = !t.session;
+  $("#takeover code").textContent = `nightshift resume ${t.id}`;
+}
+
+function openTerminal(id) {
+  watched = id;
+  from = 0;
+  $("#log").replaceChildren();
+  $("#terminal .msg").textContent = "";
+  drawTerminal();
+  $("#terminal").showModal();
+  $("#log").focus();
+  follow();
+}
+
+let following;
+async function follow() {
+  clearTimeout(following);
+  const id = watched, first = !from, log = $("#log");
+  if (!$("#terminal").open) return;
+  try {
+    const r = document.hidden ? null : await call(`log?id=${encodeURIComponent(id)}&from=${from}`);
+    if (id !== watched) return;  // another task's terminal was opened meanwhile
+    if (r) {
+      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      if (first && r.cut) log.append(el("div", {}, el("time"), el("pre", { textContent: "Earlier output is in ~/.nightshift/logs." })));
+      r.entries.forEach(print);
+      from = r.next;
+      if (atEnd || first) log.scrollTop = log.scrollHeight;  // stay put if you've scrolled up to read
+      if (!first && r.entries.some(e => e.kind === "run")) poll();  // it started or stopped
+    }
+  } catch (e) { $("#terminal .msg").textContent = e instanceof TypeError ? "Lost the connection, trying again." : e.message; $("#terminal .msg").className = "msg bad"; }
+  clearTimeout(following);
+  following = setTimeout(follow, 2000);
+}
+
+function print(e) {
+  const log = $("#log"), text = el("pre", { textContent: e.text });
+  if (e.kind === "out") {  // goes under its command: several can run at once
+    const command = [...log.querySelectorAll(".do.open")].find(d => d.dataset.id === e.id);
+    command?.classList.remove("open");
+    if (command?.dataset.name === "Read" && !e.bad) return;  // whole files; the name says enough
+    text.className = e.bad ? "out bad" : "out";
+    if (command) return e.text && command.lastChild.append(text);
+  }
+  if (e.kind === "run") log.querySelectorAll(".do.open").forEach(d => d.classList.remove("open"));  // cut off by the stop
+  const at = e.at ? time(e.at) : "", row = el("div", { className: `${e.kind}${e.kind === "do" ? " open" : ""}${e.sub ? " sub" : ""}` },
+    el("time", { title: e.at ? new Date(e.at * 1000).toLocaleString() : "", textContent: at === log.dataset.at && log.children.length ? "" : at }),
+    el("div", {}, e.kind === "do" && el("div", { className: "about", textContent: e.about || (e.name === "Bash" ? "" : e.name) }) || null, text));
+  if (at) log.dataset.at = at;
+  if (e.kind === "do") {
+    if (e.name === "Bash") text.textContent = "$ " + e.text;
+    Object.assign(row.dataset, { id: e.id, name: e.name });
+  }
+  log.append(row);
+}
+$("#close-terminal").onclick = () => $("#terminal").close();
+$("#takeover button").onclick = e => act(e.target, $("#terminal .msg"), "terminal", { id: watched }).then(follow);
+$("#copy").onclick = async e => {
+  try { await navigator.clipboard.writeText($("#takeover code").textContent); e.target.textContent = "Copied"; }
+  catch { getSelection().selectAllChildren($("#takeover code")); e.target.textContent = "Selected, press ⌘C"; }
+  setTimeout(() => { e.target.textContent = "Copy"; }, 2500);
+};
+
+function openSettings() {
+  drawPermissions();
+  document.querySelectorAll("dialog .msg").forEach(m => { m.textContent = ""; });
+  const first = Object.values(S.repos)[0];
+  $("#find").folder.value = first ? first.replace(S.home, "~").replace(/\/[^/]+$/, "") : "~/";
+  listAccounts();
+  listRepos(S.repos);
+  nextName();
+  $("#settings").showModal();
+}
+$("#open-settings").onclick = $("#start-setup").onclick = $("#open-permissions").onclick = openSettings;
+addEventListener("focus", () => permissions("check"));  // back from System Settings
+$("#close-settings").onclick = () => $("#settings").close();
+
+for (const form of document.forms) form.onsubmit = async e => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(form));
-  if (await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data)) {
+  if (form.id === "repos") data.repos = Object.fromEntries([...form.querySelectorAll("input:checked")].map(b => [b.value, b.dataset.path]));
+  const r = await act(form.querySelector("button"), form.querySelector(".msg"), form.id, data);
+  if (r && form.id === "repos") permissions("check");
+  if (r?.found) listRepos(r.found);
+  else if (r && form.id !== "repos") {
     form.reset();
+    if (form.id === "account") { listAccounts(); nextName(); }
     if (data.repo) { form.repo.value = data.repo; try { localStorage.repo = data.repo; } catch {} }
   }
 };
@@ -286,11 +578,9 @@ const poll = () => { if (!document.hidden && !typing()) call("state").then(rende
 const pull = () => { if (!document.hidden) call("sync", {}).then(r => { if (!typing()) render(r.state); }).catch(e => { $("#status").textContent = `Couldn't refresh from GitHub: ${e.message}`; $("#status").className = "msg bad"; }); };
 
 call("state").then(s => {
-  fill($("#add").repo, s.repos.slice().sort((a, b) => a.split("/")[1].localeCompare(b.split("/")[1])));
-  fill($("#add").model, ["opus", "sonnet", "haiku"].filter(m => m !== s.model), `Default (${s.model})`);
-  fill($("#add").effort, ["low", "medium", "high", "xhigh"].filter(m => m !== s.effort), `Default (${s.effort})`);
-  try { if (s.repos.includes(localStorage.repo)) $("#add").repo.value = localStorage.repo; } catch {}
   render(s);
+  permissions("check");
+  call("models").then(r => { models = r.models; render(S); }).catch(() => {});
   pull();
   setInterval(poll, 15000);
   setInterval(pull, 120000);

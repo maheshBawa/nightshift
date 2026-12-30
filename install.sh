@@ -1,0 +1,37 @@
+#!/bin/bash
+# Installs or updates Night Shift: the app in ~/Applications and the `nightshift` command in ~/.local/bin.
+#   gh api repos/maheshBawa/nightshift/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
+# From a clone, ./install.sh installs that clone's version.
+set -euo pipefail
+for tool in git gh claude swiftc python3; do
+  command -v $tool >/dev/null || missing="${missing:-} $tool"
+done
+if [ -n "${missing:-}" ]; then
+  echo "Night Shift needs these first:$missing" >&2
+  echo "  git, swiftc, python3: xcode-select --install" >&2
+  echo "  gh: brew install gh, then gh auth login" >&2
+  echo "  claude: https://code.claude.com/docs" >&2
+  exit 1
+fi
+
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]:-/nowhere/x}")" 2>/dev/null && pwd || true)"
+if [ ! -f "$SOURCE/mac/App.swift" ]; then
+  SOURCE="$(mktemp -d)"
+  trap 'rm -rf "$SOURCE"' EXIT
+  gh repo clone maheshBawa/nightshift "$SOURCE" -- --quiet --depth 1
+fi
+
+APP="$HOME/Applications/Night Shift.app"
+pkill -x NightShift || true  # the open app, and the page's server if the schedule is on; both come back below
+"$SOURCE/mac/build.sh" "$APP"
+mkdir -p "$HOME/.local/bin"
+rm -f "$HOME/.local/bin/nightshift"
+cat > "$HOME/.local/bin/nightshift" <<X
+#!/bin/sh
+exec /usr/bin/python3 "$APP/Contents/Resources/nightshift.py" "\$@"
+X
+chmod +x "$HOME/.local/bin/nightshift"
+# An update: restart the schedule so it runs the new version. Tasks that are running carry on.
+if launchctl print "gui/$(id -u)/com.revocare.nightshift" >/dev/null 2>&1; then "$HOME/.local/bin/nightshift" install; fi
+open "$APP"
+echo "Night Shift is open. You'll find it in Spotlight, and in the terminal as: nightshift"
