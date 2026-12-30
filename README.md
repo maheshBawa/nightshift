@@ -50,7 +50,7 @@ Everything else has a default. To change one, add it to `~/.nightshift/config.js
 | `day_use_pct` | `15` | Weekly % to leave for each working day |
 | `max_pct` | `95` | Never go above this in either window |
 | `model`, `effort` | `"opus"`, `"high"` | Defaults for every task |
-| `max_minutes_per_run`, `max_fails` | `180`, `3` | When a run is paused, and when a task is given up |
+| `max_minutes_per_run`, `max_fails` | `180`, `3` | When a run is paused (time asleep doesn't count), and when a task is given up |
 
 A repo can also have a `setup` command that runs once in each new clone, next to its `path`: `"setup": "cp /path/to/hrm/.env . && yarn install"`.
 
@@ -58,7 +58,7 @@ A repo can also have a `setup` command that runs once in each new clone, next to
 
 There are three ways to add one. Each ends up as a GitHub issue in a configured repo, with the `nightshift` label and assigned to you.
 
-- **The app,** or http://localhost:4774 in a browser while the app is open or the schedule is on. Add a task, queue an issue that already exists, answer questions, see progress and usage, or pause. It only works on this Mac.
+- **The app,** or http://localhost:4774 in a browser while the app is open or the schedule is on. Add a task, queue an issue that already exists, answer questions, and see progress and usage. It only works on this Mac.
 - **`/nightshift-plan <rough notes>` in Claude Code:** best for rough or bigger ideas. It finds the code, asks what's unclear, shows you drafts, and creates the issues once you agree.
 - **GitHub itself,** also from your phone: add the label to an issue and assign it to yourself.
 
@@ -72,11 +72,22 @@ effort: medium
 
 To drop a task, close the issue or remove the label.
 
+### Watch, pause and resume
+
+Each task in the app has these buttons:
+
+- **Terminal** shows what Claude is doing, live: what it says, the commands it runs and what they print. You can read earlier runs there too.
+- **Pause** stops a task where it is, or keeps a waiting one out of the night. It stays paused until you resume it.
+- **Resume now** (or **Start now**) runs it straight away, also in working hours. It then uses your current 5-hour window, and only stops when it's done, at `max_pct`, or after `max_minutes_per_run`. **Back to the queue** leaves it for the night instead.
+- **Take over in Terminal**, inside the terminal view, stops the run and opens its session so you can type to Claude yourself. In cmux, run `nightshift resume <issue>` instead.
+
 ## Commands
 
 ```bash
 nightshift ui              # open the page in your browser
 nightshift status          # accounts, tasks, PRs, notes
+nightshift start 123       # run it now, also in working hours
+nightshift hold 123        # pause it until you start or release it
 nightshift resume 123      # continue issue 123's session here; the runner leaves it alone after
 nightshift release 123     # give it back to the runner, e.g. to act on comments you left on its PR
 nightshift pause           # working late? no new runs tonight (`unpause` to undo)

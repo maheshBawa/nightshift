@@ -4,6 +4,8 @@ spread over your Claude accounts, without eating into your working-hours usage.
 
   nightshift.py ui                open the page: add tasks, answer questions, see progress, change settings
   nightshift.py status            tasks, and each account's 5h/weekly usage
+  nightshift.py start <issue>     run a task now, whatever the time, until it's done or your limit is nearly used up
+  nightshift.py hold <issue>      stop a task and leave it alone until you `start` or `release` it
   nightshift.py resume <issue>    open a task's Claude session here (the runner leaves it alone after)
   nightshift.py release <issue>   hand a held, blocked or failed task back to the runner
   nightshift.py probe [account]   refresh and show each account's usage
@@ -47,6 +49,8 @@ DEFAULTS = {  # ~/.nightshift/config.json overrides any of these
 MARK = "<!-- nightshift -->"  # tells the runner's own issue comments from yours: both come from your login
 TEAM = ("OWNER", "MEMBER", "COLLABORATOR")  # only their replies restart a task
 
+BY_HAND, IN_TERMINAL = "paused by hand", "opened in a terminal"  # why a task is held
+
 TASK = """You're working unattended overnight on GitHub issue {url} ({repo}).
 
 # {title}
@@ -86,8 +90,8 @@ QUESTIONS = json.dumps({"type": "object", "required": ["questions"], "properties
     "questions": {"type": "array", "items": {"type": "string"}}}})
 
 
-def log(msg):
-    print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+def log(msg, to=None):
+    print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {msg}", file=to, flush=True)
 
 
 def parse(line):
@@ -198,14 +202,23 @@ def week_cap(cfg, r, now):
     return min(cfg["max_pct"], 100 - keep)
 
 
+def used_up(cfg, r, now):
+    """Why an account has nothing left, or None. The only rule for a run you start yourself."""
+    if window_open(r, now) and r["five_pct"] >= cfg["max_pct"]:
+        return "5h window used up"
+    if r and r["week_reset"] > now.timestamp() and r["week_pct"] >= cfg["max_pct"]:
+        return "weekly limit used up"
+    return None
+
+
 def blocker(cfg, r, now):
-    """Why an account can't take work now, or None. r is its latest usage reading (or None)."""
+    """Why the runner can't use an account now, or None. r is its latest usage reading (or None)."""
     work = next_work_start(cfg, now)
+    if used_up(cfg, r, now):
+        return used_up(cfg, r, now)
     if window_open(r, now):
         if r["five_reset"] > work.timestamp():
             return "its 5h window runs into work hours"
-        if r["five_pct"] >= cfg["max_pct"]:
-            return "5h window used up"
     elif now + FIVE_HOURS > work:  # the next message would open a window that's still running at work start
         return "a new 5h window would run into work hours"
     if r and r["week_reset"] > now.timestamp() and r["week_pct"] >= week_cap(cfg, r, now):
@@ -224,13 +237,15 @@ def db():
             id text primary key, repo text, num int, title text, body text, url text, base text, created text,
             model text, effort text, checked int default 0, status text default 'queued', account text,
             session text, clone text, branch text, pid int, fails int default 0, cost real default 0,
-            note text, updated text);
+            note text, updated text, by_hand int default 0);
         create table if not exists usage(
             account text primary key, five_pct real, five_reset int, week_pct real, week_reset int, at int);
         create table if not exists usage_log(  -- every change in usage, to measure what a working day takes
             account text, five_pct real, five_reset int, week_pct real, week_reset int, at int,
             primary key(account, week_reset, week_pct, five_reset, five_pct));
     """)
+    if not any(col["name"] == "by_hand" for col in c.execute("pragma table_info(tasks)")):  # a state.db from before it
+        c.execute("alter table tasks add column by_hand int default 0")
     return c
 
 
@@ -423,12 +438,76 @@ def digest(c, now):
                             'display notification (item 1 of argv) with title "Night Shift"', "-e", "end run", text])
 
 
-def alive(pid):
+def log_path(t):
+    return HOME / "logs" / f"{slug(t['id'])}.log"
+
+
+def alive(t):
+    """Is this task's worker still running? Goes by its command too, because macOS gives old pids to other programs."""
+    ps = ["ps", "-ww", "-o", "command=", "-p", str(t["pid"])]
+    return bool(t["pid"]) and f" work {t['id']} " in subprocess.run(ps, capture_output=True, text=True).stdout
+
+
+def free_accounts(cfg, c, now):
+    """(account, reading) for each account without a run. Open windows are used up first, then the weekly limit that resets soonest."""
+    busy = {t["account"] for t in c.execute("select account from tasks where status='running'")}
+    free = [(a, reading(c, a)) for a in cfg["accounts"] if a not in busy]
+    return sorted(free, key=lambda f: (not window_open(f[1], now), (f[1] or {}).get("week_reset") or 2 ** 40))
+
+
+def start(c, t, acct, by_hand=False):
+    """Start a run in the background. False if the task or the account was taken in the meantime."""
+    (HOME / "logs").mkdir(exist_ok=True)
+    c.execute("begin immediate")  # nobody else can start or stop a task until its pid is saved
     try:
-        os.kill(pid, 0)
-        return True
-    except (OSError, TypeError):
+        now = c.execute("select status from tasks where id=?", (t["id"],)).fetchone()["status"]
+        if (now not in ("queued", "paused") and not (by_hand and now == "held")
+                or c.execute("select 1 from tasks where status='running' and account=?", (acct,)).fetchone()):
+            return False
+        with open(log_path(t), "a") as out:
+            p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "work", t["id"], acct],
+                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        update(c, t["id"], status="running", account=acct, pid=p.pid, by_hand=by_hand)
+    finally:
+        c.execute("commit")
+    log(f"{acct}: started {t['id']} {t['title']}")
+    return True
+
+
+def start_now(cfg, c, t):
+    """Run a task straight away because you asked, also in working hours. Returns the account it runs on."""
+    now, why = dt.datetime.now(), None
+    for acct, r in free_accounts(cfg, c, now):
+        why = used_up(cfg, r, now)
+        if why:
+            why = f"{acct}: {why} until {when(r['five_reset'] if why.startswith('5h') else r['week_reset'])}."
+        elif start(c, t, acct, by_hand=True):
+            return acct
+    busy = c.execute("select account, id from tasks where status='running'").fetchone()
+    raise RuntimeError(why or (f"{busy['account']} is busy with {busy['id']}. Pause that first." if busy
+                               else "Add a Claude account in Settings first."))
+
+
+def halt(c, t, status, note):
+    """Stop a task's run, if it has one, and set it aside. Claude saves the session as it goes, so nothing is lost.
+    False if the run finished by itself first."""
+    ran = t["status"] == "running"
+    if ran and alive(t):
+        os.killpg(t["pid"], signal.SIGTERM)
+        try:
+            for i in range(100):  # the worker is gone at once; Claude and its commands need a moment
+                os.killpg(t["pid"], 0)
+                time.sleep(.1)
+            os.killpg(t["pid"], signal.SIGKILL)
+        except OSError:
+            pass  # they're all gone
+    if ran and c.execute("select status from tasks where id=?", (t["id"],)).fetchone()["status"] in ("done", "blocked", "failed"):
         return False
+    update(c, t["id"], status=status, pid=None, note=note)
+    if ran:
+        with open(log_path(t), "a") as out:
+            log(f"{t['account']}: {t['id']} -> {status}: {note}", out)
+    return True
 
 
 def stay_awake(how):
@@ -454,13 +533,14 @@ def tick(cfg):
     (HOME / "unreadable.json").write_text(json.dumps(unreadable(cfg)))
     running = []
     for t in c.execute("select * from tasks where status='running'").fetchall():
-        if alive(t["pid"]):
+        if alive(t):
             running.append(t)
         else:
             update(c, t["id"], status="paused", pid=None, note="runner process died")
     if not night(cfg, now):
         for t in running:  # workers stop themselves at stop_at; this is the backstop
-            os.killpg(t["pid"], signal.SIGTERM)
+            if not t["by_hand"]:
+                halt(c, t, "paused", "stop time")
         digest(c, now)
         if c.execute("select 1 from tasks where status in ('queued', 'paused')").fetchone():
             stay_awake("-s")  # a Mac that falls asleep before night_start never starts the night; -s: only on mains power
@@ -480,15 +560,9 @@ def tick(cfg):
                      "order by status='paused' desc, created").fetchall()
     if running or todo:
         stay_awake("-i")
-    busy = {t["account"] for t in running}
-    readings = {a: reading(c, a) for a in cfg["accounts"]}
-    # Use up open windows first, then the account whose weekly limit resets soonest.
-    free = sorted((a for a in cfg["accounts"] if a not in busy),
-                  key=lambda a: (not window_open(readings[a], now), (readings[a] or {}).get("week_reset") or 2 ** 40))
-    for acct in free:
+    for acct, r in free_accounts(cfg, c, now):
         if not todo:
             break
-        r = readings[acct]
         if (not r or time.time() - r["at"] > STALE_SECONDS) and (
                 window_open(r, now) or now + FIVE_HOURS <= next_work_start(cfg, now)):
             r = probe(cfg, c, acct)
@@ -498,14 +572,7 @@ def tick(cfg):
         if why:
             log(f"{acct}: {why}")
             continue
-        t = todo.pop(0)
-        update(c, t["id"], status="running", account=acct)
-        (HOME / "logs").mkdir(exist_ok=True)
-        out = open(HOME / "logs" / f"{slug(t['id'])}.log", "a")
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "work", t["id"], acct],
-                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-        update(c, t["id"], pid=p.pid)
-        log(f"{acct}: started {t['id']} {t['title']}")
+        start(c, todo.pop(0), acct)
 
 
 def make_clone(cfg, t):
@@ -546,12 +613,15 @@ def failed(cfg, t):
 
 
 def work(cfg, tid, acct):
-    """One run of one task on one account. Started by `tick`, in its own process group."""
+    """One run of one task on one account. Launched by `start`, in its own process group."""
     c = db()
+    update(c, tid, pid=os.getpid())  # waits until `start` has saved the rest
+    subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])  # no idle sleep while this runs; a closed lid still wins
     t = dict(c.execute("select * from tasks where id=?", (tid,)).fetchone())
     try:
         env = claude_env(acct)
         if not t["clone"]:
+            log(f"{acct}: cloning {t['repo']}")
             t.update(make_clone(cfg, t))
             setup = cfg["repos"][t["repo"]].get("setup")
             if setup:
@@ -561,8 +631,9 @@ def work(cfg, tid, acct):
         status = failed(cfg, t)
         log(f"{acct}: {tid} -> {status}: {e}")
         return update(c, tid, status=status, pid=None, fails=t["fails"], note=str(e))
-    first = not t["session"]
     sid = t["session"] or str(uuid.uuid4())
+    # Not just whether there's an id: a run paused in its first seconds has one, but nothing saved to resume.
+    first = not any((Path.home() / ".claude/projects").glob(f"*/{sid}.jsonl"))
     update(c, tid, session=sid)
     cmd = [cfg["claude"], "-p", (TASK if first else RESUME).format(**t), "--model", t["model"] or cfg["model"],
            "--effort", t["effort"] or cfg["effort"], "--permission-mode", cfg["permission_mode"],
@@ -570,14 +641,14 @@ def work(cfg, tid, acct):
     cmd += ["--session-id", sid] if first else ["--resume", sid]
     log(f"{acct}: {'starting' if first else 'resuming'} {tid} (session {sid}) in {t['clone']}")
     proc = subprocess.Popen(cmd, cwd=t["clone"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-    latest, stopped, started = {"r": reading(c, acct)}, [], time.time()
+    latest, stopped, started = {"r": reading(c, acct)}, [], time.monotonic()  # doesn't count time the Mac was asleep
 
     def watchdog():
         while proc.poll() is None:
             now = dt.datetime.now()
-            why = ("stop time" if not night(cfg, now) else
-                   "time cap" if time.time() - started > cfg["max_minutes_per_run"] * 60 else
-                   blocker(cfg, latest["r"], now))
+            why = ("time cap" if time.monotonic() - started > cfg["max_minutes_per_run"] * 60 else
+                   used_up(cfg, latest["r"], now) if t["by_hand"] else
+                   "stop time" if not night(cfg, now) else blocker(cfg, latest["r"], now))
             if why:
                 stopped.append(why)
                 proc.terminate()  # the session is saved as it goes; the next run resumes it
@@ -654,15 +725,31 @@ def status(cfg):
 def resume(cfg, ref):
     c = db()
     t = find(c, ref)
-    if not t["session"]:
-        sys.exit(f"{t['id']} hasn't started yet.")
-    if t["status"] == "running" and alive(t["pid"]):
-        os.killpg(t["pid"], signal.SIGTERM)
-        time.sleep(2)
-    update(c, t["id"], status="held", pid=None, note="held: resumed by hand")
-    print(f"{t['id']} is held: the runner leaves it alone until `nightshift.py release {t['num']}`.")
+    if not t["session"] or not t["clone"]:
+        sys.exit(f"{t['id']} has no session to open yet.")
+    halt(c, t, "held", IN_TERMINAL)
+    print(f"{t['id']} is yours now: the runner leaves it alone until `nightshift release {t['num']}`.")
     os.chdir(t["clone"])
     os.execvp("claude", ["claude", "--resume", t["session"]])
+
+
+def start_cmd(cfg, ref):
+    c = db()
+    t = find(c, ref)
+    if t["status"] == "running":
+        sys.exit(f"{t['id']} is already running.")
+    if t["status"] not in ("queued", "paused", "held"):
+        release(cfg, t["id"])
+    try:
+        print(f"{t['id']} is running on {start_now(cfg, c, t)}.")
+    except RuntimeError as e:
+        sys.exit(str(e))
+
+
+def hold(cfg, ref):
+    c = db()
+    t = find(c, ref)
+    print(f"{t['id']} is paused." if halt(c, t, "held", BY_HAND) else f"{t['id']} just finished.")
 
 
 def release(cfg, ref):
@@ -749,6 +836,8 @@ def main(argv):
         "tick": lambda: tick(cfg),
         "work": lambda: work(cfg, *args),
         "status": lambda: status(cfg),
+        "start": lambda: start_cmd(cfg, *args),
+        "hold": lambda: hold(cfg, *args),
         "resume": lambda: resume(cfg, *args),
         "release": lambda: release(cfg, *args),
         "probe": lambda: probe_cmd(cfg, args),
