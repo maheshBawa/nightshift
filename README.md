@@ -27,7 +27,7 @@ You need a Mac with git, Xcode's Command Line Tools (`xcode-select --install`), 
 gh api repos/maheshBawa/nightshift/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
 ```
 
-It builds **Night Shift** into `~/Applications`, adds the `nightshift` command to `~/.local/bin`, and opens the app. From a clone, `./install.sh` installs that version instead. Run it again to update; tasks that are running carry on.
+It builds **Night Shift** into `~/Applications`, adds the `nightshift` command to `~/.local/bin`, and opens the app. From a clone, `./install.sh` installs that version instead.
 
 In the app:
 
@@ -35,6 +35,12 @@ In the app:
 2. **Pick your repos.** Give it the folder your clones are in.
 3. **Turn on the schedule.**
 4. **Turn on the permissions** in Settings: the folders your repos are in, notifications, and running in the background. macOS asks you to confirm each one. Then leave the Mac plugged in with the lid open; Night Shift keeps it awake while tasks are waiting or running.
+
+### Update or uninstall
+
+The app checks GitHub when you open it and every 6 hours, and says at the top when `main` has something your version doesn't. **Update** (or `nightshift update`) installs it and reopens the app. Tasks that are running carry on, and your settings, accounts and permissions stay.
+
+The new version is tested and built before anything is replaced, so if that fails you keep the one you have; `~/.nightshift/update.log` says why. It never updates by itself. To go back, check out an older commit in a clone and run `./install.sh`.
 
 To uninstall, run `nightshift uninstall` and move the app to the Trash.
 
@@ -90,6 +96,7 @@ nightshift start 123       # run it now, also in working hours
 nightshift hold 123        # pause it until you start or release it
 nightshift resume 123      # continue issue 123's session here; the runner leaves it alone after
 nightshift release 123     # give it back to the runner, e.g. to act on comments you left on its PR
+nightshift update          # get the newest version
 nightshift pause           # working late? no new runs tonight (`unpause` to undo)
 ```
 
@@ -104,3 +111,4 @@ Runs use `--permission-mode auto` with your own `gh` login, so Claude can push b
 - `nightshift.py` is the runner, `ui.py` and `ui.html` the page, and `mac/` the app around them. Python's standard library only.
 - `python3 test_nightshift.py` runs the tests, and `python3 nightshift.py ui` runs the page from the clone.
 - `./install.sh` puts your version in the app.
+- Whatever is merged into `main` is what everyone's app offers next. The first line of each commit there is the "what's new" text, so write it for the people using it.

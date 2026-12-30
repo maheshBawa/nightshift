@@ -35,7 +35,7 @@ def state(cfg):
     tasks = c.execute("select id, num, repo, title, url, status, note, account, model, effort, base, updated, "
                       "session is not null and clone is not null as session from tasks where status != 'closed' order by created").fetchall()
     blocked = n.HOME / "unreadable.json"
-    return {"unreadable": json.loads(blocked.read_text()) if blocked.exists() else {}, "now": now.timestamp(), "night": n.night(cfg, now), "change": change and change.timestamp(),
+    return {"version": n.VERSION, "update": progress(), "unreadable": json.loads(blocked.read_text()) if blocked.exists() else {}, "now": now.timestamp(), "night": n.night(cfg, now), "change": change and change.timestamp(),
             "paused": (n.HOME / "paused").exists(), "installed": n.installed(), "check_at": cfg["check_at"], "stop_at": cfg["stop_at"],
             "repos": {r: v["path"] for r, v in cfg["repos"].items()}, "home": str(Path.home()), "model": cfg["model"], "effort": cfg["effort"], "max_pct": cfg["max_pct"],
             "accounts": accounts, "tasks": [{**dict(t), "log": n.log_path(t).exists()} for t in tasks]}
@@ -168,6 +168,30 @@ def pause(cfg, body):
 def install(cfg, body):
     n.install()
     return {"message": "Schedule on."}
+
+
+installer = None  # the update, once you've started one. It ends this server when the new version is ready.
+
+
+def update(cfg, body):
+    global installer
+    if progress() != "running":
+        installer = n.upgrade()
+    return {}
+
+
+def progress():
+    if not installer or installer.poll() == 0:
+        return None
+    if installer.poll() is None:
+        return "running"
+    lines = (n.HOME / "update.log").read_text().strip().splitlines() or [f"exit {installer.poll()}"]
+    return next((line for line in reversed(lines) if "error" in line.lower()), lines[-1]).strip(" |`-")[-300:]
+
+
+def news(cfg, body):
+    found = n.news()
+    return {"news": found, "message": "" if found else "You have the newest version."}
 
 
 def account(cfg, body):
@@ -336,7 +360,7 @@ def output(tid, since):
     return {"entries": entries, "next": since, "cut": cut}
 
 
-ACTIONS = {f.__name__: f for f in (add, queue, reply, again, start, hold, terminal, remove, sync, pause, install, account, forget, find, repos)}
+ACTIONS = {f.__name__: f for f in (add, queue, reply, again, start, hold, terminal, remove, sync, pause, install, update, news, account, forget, find, repos)}
 
 
 class Handler(BaseHTTPRequestHandler):

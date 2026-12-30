@@ -12,11 +12,13 @@ spread over your Claude accounts, without eating into your working-hours usage.
   nightshift.py pause | unpause   stop or allow starting new runs
   nightshift.py install           turn on the schedule: `tick` every 5 minutes, and the page always up
   nightshift.py uninstall         turn it off and remove what `install` added
+  nightshift.py update            get the newest version from GitHub and restart; runs in progress carry on
   nightshift.py tick              one scheduling pass (launchd runs this)
 """
 import datetime as dt
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -35,6 +37,9 @@ FIVE_HOURS = dt.timedelta(hours=5)
 STALE_SECONDS = 600
 AGENT = "com.revocare.nightshift"  # launchd label
 APP = next((p for p in Path(__file__).resolve().parents if p.suffix == ".app"), None)  # set when running from the app
+INFO = plistlib.loads((APP / "Contents/Info.plist").read_bytes()) if APP else {}
+VERSION = f"{INFO['CFBundleShortVersionString']} ({INFO['Commit'][:7]})" if APP else None
+REPO = "maheshBawa/nightshift"  # where updates come from: whatever is on its main branch
 PLAN = Path.home() / ".claude/commands/nightshift-plan.md"
 sys.dont_write_bytecode = True  # a __pycache__ inside the app would break its signature
 
@@ -797,6 +802,43 @@ def uninstall():
           f"Your settings, logs and clones are still in {HOME}, and tokens in the Keychain under \"nightshift\".")
 
 
+def news():
+    """What's on GitHub that this version doesn't have: the title of each change, newest first."""
+    if not APP:
+        raise RuntimeError("This runs from a clone, so update it with `git pull`.")
+    try:
+        found = sh(["gh", "api", f"repos/{REPO}/compare/{INFO['Commit']}...main", "--jq", "[.commits[].commit.message]"])
+    except RuntimeError as e:
+        if "404" in str(e):
+            raise RuntimeError(f"GitHub doesn't know version {VERSION}, or you can't open {REPO} there.")
+        raise
+    return [re.sub(r" \(#\d+\)$", "", m.split("\n")[0]) for m in reversed(json.loads(found))]
+
+
+def upgrade():
+    """Start the newest version's installer. In its own session, because it restarts the page's server and the schedule."""
+    if not APP:
+        news()  # says why not
+    script = sh(["gh", "api", f"repos/{REPO}/contents/install.sh", "-H", "Accept: application/vnd.github.raw"])
+    with open(HOME / "update.log", "w") as out:
+        return subprocess.Popen(["bash", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.STDOUT)
+
+
+def update_cmd():
+    try:
+        new = news()
+        if not new:
+            return print(f"You have the newest version, {VERSION}.")
+        print("New:\n" + "\n".join(f"  {title}" for title in new) + "\nUpdating…", flush=True)
+        failed = upgrade().wait()
+    except RuntimeError as e:
+        sys.exit(str(e))
+    print((HOME / "update.log").read_text().strip()[-2000:])
+    if failed:
+        sys.exit("The update failed.")
+
+
 def launch_agent(label, command, when):
     plist = Path.home() / f"Library/LaunchAgents/{label}.plist"
     # Through the app's own binary, so macOS asks for folder access in Night Shift's name and remembers it for the app.
@@ -843,6 +885,7 @@ def main(argv):
         "probe": lambda: probe_cmd(cfg, args),
         "install": install,
         "uninstall": uninstall,
+        "update": update_cmd,
     }
     if cmd not in commands:
         sys.exit(__doc__)
